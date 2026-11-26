@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { resolveCanvasAppearance, resolveCanvasGridColor, type CanvasAppearance } from "@/lib/canvas/canvas-appearance";
 import { resolveCanvasPointerIntent } from "@/lib/canvas/canvas-selection";
 import type { CanvasBackgroundMode } from "@/lib/canvas-theme";
-import { applyCanvasLiveViewport, subscribeCanvasViewportPreview } from "@/lib/canvas/canvas-live-viewport";
+import { applyCanvasLiveViewport, setCanvasViewportInteractionFlags, subscribeCanvasViewportPreview } from "@/lib/canvas/canvas-live-viewport";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import type { ViewportTransform } from "@/types/canvas";
 import { canvasWheelIntent, type CanvasWheelBehavior } from "@/lib/canvas/canvas-wheel";
@@ -90,8 +90,7 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
         frameRef.current = null;
         syncTimerRef.current = null;
         nextViewportRef.current = null;
-        delete container?.dataset.canvasViewportInteracting;
-        delete container?.dataset.canvasViewportZooming;
+        setCanvasViewportInteractionFlags(container, false);
         setIsPanning(false);
         setIsSpacePressed(false);
     }, [interactive, containerRef]);
@@ -118,8 +117,7 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
         () => () => {
             if (frameRef.current) cancelAnimationFrame(frameRef.current);
             if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-            delete containerRef.current?.dataset.canvasViewportInteracting;
-            delete containerRef.current?.dataset.canvasViewportZooming;
+            setCanvasViewportInteractionFlags(containerRef.current, false);
         },
         [containerRef],
     );
@@ -154,8 +152,7 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
             viewportRef.current = next;
             scaleRef.current = next.k;
             const container = containerRef.current;
-            if (container && container.dataset.canvasViewportInteracting !== "true") container.dataset.canvasViewportInteracting = "true";
-            if (container && scaleChanged && container.dataset.canvasViewportZooming !== "true") container.dataset.canvasViewportZooming = "true";
+            setCanvasViewportInteractionFlags(container, true, scaleChanged);
             nextViewportRef.current = next;
             if (frameRef.current === null) frameRef.current = requestAnimationFrame(flushViewportPreview);
             if (!commitAfterIdle) return;
@@ -166,8 +163,7 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
                     return;
                 }
                 interactingRef.current = false;
-                delete containerRef.current?.dataset.canvasViewportInteracting;
-                delete containerRef.current?.dataset.canvasViewportZooming;
+                setCanvasViewportInteractionFlags(containerRef.current, false);
                 syncViewport();
                 syncTimerRef.current = null;
             };
@@ -400,8 +396,7 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
                 panState.current.pointerId = -1;
                 interactingRef.current = false;
                 if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-                delete containerRef.current?.dataset.canvasViewportInteracting;
-                delete containerRef.current?.dataset.canvasViewportZooming;
+                setCanvasViewportInteractionFlags(containerRef.current, false);
                 syncViewport();
                 setIsPanning(false);
                 return;
@@ -417,8 +412,7 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
             panState.current.pointerId = -1;
             interactingRef.current = false;
             if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-            delete containerRef.current?.dataset.canvasViewportInteracting;
-            delete containerRef.current?.dataset.canvasViewportZooming;
+            setCanvasViewportInteractionFlags(containerRef.current, false);
             syncViewport();
             setIsPanning(false);
         };
@@ -527,6 +521,7 @@ function CanvasGrid({ appearance, mode }: { appearance?: CanvasAppearance; mode:
                 backgroundImage,
                 backgroundSize: "48px 48px",
                 opacity: mode === "dots" ? 0.34 : 0.46,
+                contain: "strict",
             }}
         />
     );

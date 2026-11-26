@@ -33,11 +33,21 @@ export function CanvasSelectionToolbar({ anchorRef, containerRef, count, childre
             return;
         }
 
+        let containerBounds = container.getBoundingClientRect();
+        let toolbarWidth = toolbarRef.current?.offsetWidth || 320;
+        let toolbarHeight = toolbarRef.current?.offsetHeight || 38;
+        const applyPosition = (left: number, top: number, placement: "above" | "below") => {
+            const toolbar = toolbarRef.current;
+            if (toolbar) {
+                toolbar.style.transform = placement === "above"
+                    ? `translate3d(${left}px, ${top}px, 0) translate(-50%, -100%)`
+                    : `translate3d(${left}px, ${top}px, 0) translateX(-50%)`;
+                return;
+            }
+            setAnchor((current) => (current?.left === left && current.top === top && current.placement === placement ? current : { left, top, placement }));
+        };
         const update = () => {
             const bounds = element.getBoundingClientRect();
-            const containerBounds = container.getBoundingClientRect();
-            const toolbarWidth = toolbarRef.current?.offsetWidth || 320;
-            const toolbarHeight = toolbarRef.current?.offsetHeight || 38;
             const halfWidth = Math.min(toolbarWidth / 2, Math.max(0, containerBounds.width / 2 - 12));
             const center = bounds.left - containerBounds.left + bounds.width / 2;
             const left = Math.min(Math.max(center, 12 + halfWidth), Math.max(12 + halfWidth, containerBounds.width - 12 - halfWidth));
@@ -45,40 +55,39 @@ export function CanvasSelectionToolbar({ anchorRef, containerRef, count, childre
             const boundsBottom = bounds.bottom - containerBounds.top;
             const placement = boundsTop - toolbarHeight - 8 >= 68 ? "above" : "below";
             const top = placement === "above" ? boundsTop - 8 : Math.min(boundsBottom + 8, containerBounds.height - toolbarHeight - 12);
-            if (toolbarRef.current) {
-                toolbarRef.current.style.left = `${left}px`;
-                toolbarRef.current.style.top = `${top}px`;
-                toolbarRef.current.classList.toggle("-translate-y-full", placement === "above");
-                return;
-            }
-            setAnchor((current) => current?.left === left && current.top === top && current.placement === placement ? current : { left, top, placement });
+            applyPosition(left, top, placement);
+        };
+        const measure = () => {
+            containerBounds = container.getBoundingClientRect();
+            toolbarWidth = toolbarRef.current?.offsetWidth || 320;
+            toolbarHeight = toolbarRef.current?.offsetHeight || 38;
+            update();
         };
 
-        update();
-        const resizeObserver = new ResizeObserver(update);
+        measure();
+        const resizeObserver = new ResizeObserver(measure);
         resizeObserver.observe(element);
         resizeObserver.observe(container);
         if (toolbarRef.current) resizeObserver.observe(toolbarRef.current);
-        const viewportLayer = element.parentElement;
-        const mutationObserver = new MutationObserver(update);
-        if (viewportLayer) mutationObserver.observe(viewportLayer, { attributes: true, attributeFilter: ["style"] });
         const unsubscribeViewport = subscribeCanvasViewportPreview(container, update);
-        window.addEventListener("resize", update);
+        window.addEventListener("resize", measure);
         return () => {
             resizeObserver.disconnect();
-            mutationObserver.disconnect();
             unsubscribeViewport();
-            window.removeEventListener("resize", update);
+            window.removeEventListener("resize", measure);
         };
     }, [anchorRef, containerRef, count]);
 
     if (!anchor) return null;
+    const initialTransform = anchor.placement === "above"
+        ? `translate3d(${anchor.left}px, ${anchor.top}px, 0) translate(-50%, -100%)`
+        : `translate3d(${anchor.left}px, ${anchor.top}px, 0) translateX(-50%)`;
     return (
         <div
             ref={toolbarRef}
             data-canvas-no-zoom
-            className={`absolute z-[var(--z-panel-floating)] max-w-[calc(100%_-_24px)] -translate-x-1/2 ${anchor.placement === "above" ? "-translate-y-full" : ""}`}
-            style={{ left: anchor.left, top: anchor.top, color: theme.node.text, transformOrigin: anchor.placement === "above" ? "bottom center" : "top center" }}
+            className="absolute z-[var(--z-panel-floating)] max-w-[calc(100%_-_24px)]"
+            style={{ left: 0, top: 0, transform: initialTransform, color: theme.node.text, transformOrigin: anchor.placement === "above" ? "bottom center" : "top center" }}
             onMouseDown={(event) => event.stopPropagation()}
             onPointerDown={(event) => event.stopPropagation()}
         >
@@ -107,26 +116,35 @@ export function CanvasNodePanelOverlay({ node, viewport, containerRef, panelWidt
         let liveViewport = viewport;
         let liveDragOffset = dragOffset;
         let viewportSize = { width: container.clientWidth, height: container.clientHeight };
-        const update = (nextViewport: ViewportTransform) => {
+        let lastWidth = -1;
+        let cachedNodeElement = container.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(node.id)}"]`);
+        const update = (nextViewport: ViewportTransform, allowDomMeasure = false) => {
             liveViewport = nextViewport;
             const nextWidth = resolveNodePanelWidth(node, nextViewport, panelWidth, panelMinWidth, panelMaxWidth, panelWidthScale);
-            panel.style.width = `${nextWidth}px`;
-            const nodeElement = container.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(node.id)}"]`);
-            const position = nodeElement
-                ? getAttachedNodePanelPosition(nodeElement, container, nextWidth, panelHeight, keepBelowNode, avoidBottomDock)
+            if (nextWidth !== lastWidth) {
+                lastWidth = nextWidth;
+                panel.style.width = `${nextWidth}px`;
+            }
+            // Preview frames must stay pure O(1) math so pan/zoom/drag never force a
+            // synchronous WebKit layout flush right after mutating the world transform.
+            const position = allowDomMeasure && cachedNodeElement?.isConnected
+                ? getAttachedNodePanelPosition(cachedNodeElement, container, nextWidth, panelHeight, keepBelowNode, avoidBottomDock)
                 : getNodePanelPosition(node, nextViewport, viewportSize, nextWidth, panelHeight, liveDragOffset, keepBelowNode, avoidBottomDock);
             panel.style.transform = `translate3d(${position.left}px, ${position.top}px, 0)`;
         };
-        update(viewport);
+        update(viewport, true);
         const resizeObserver = new ResizeObserver(() => {
             viewportSize = { width: container.clientWidth, height: container.clientHeight };
-            update(liveViewport);
+            if (!cachedNodeElement?.isConnected) {
+                cachedNodeElement = container.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(node.id)}"]`);
+            }
+            update(liveViewport, true);
         });
         resizeObserver.observe(container);
-        const unsubscribeViewport = subscribeCanvasGraphicsViewportPreview(container, update);
+        const unsubscribeViewport = subscribeCanvasGraphicsViewportPreview(container, (next) => update(next, false));
         const unsubscribeDrag = subscribeCanvasNodeDragPreview(container, (preview) => {
             liveDragOffset = preview?.nodeIds.has(node.id) ? { x: preview.x, y: preview.y } : null;
-            update(liveViewport);
+            update(liveViewport, false);
         });
         return () => {
             resizeObserver.disconnect();
@@ -226,15 +244,30 @@ export function CanvasConnectionCreateMenu({ pending, viewport, viewportSize, co
         const container = containerRef.current;
         const menu = menuRef.current;
         if (!container || !menu) return;
+        let containerBounds = container.getBoundingClientRect();
+        let measuredWidth = menu.offsetWidth || menuWidth;
+        let measuredHeight = menu.offsetHeight || menuHeight;
+        let liveViewport = viewport;
         const update = (nextViewport: ViewportTransform) => {
-            const containerBounds = container.getBoundingClientRect();
-            const safeWidth = containerBounds.width;
-            const position = getConnectionMenuPosition(pending.position, nextViewport, { width: safeWidth, height: containerBounds.height }, menu.offsetWidth || menuWidth, menu.offsetHeight || menuHeight, gap);
-            menu.style.left = `${position.left}px`;
-            menu.style.top = `${position.top}px`;
+            liveViewport = nextViewport;
+            const position = getConnectionMenuPosition(pending.position, nextViewport, { width: containerBounds.width, height: containerBounds.height }, measuredWidth, measuredHeight, gap);
+            menu.style.transform = `translate3d(${position.left}px, ${position.top}px, 0)`;
         };
-        update(viewport);
-        return subscribeCanvasViewportPreview(container, update);
+        const measure = () => {
+            containerBounds = container.getBoundingClientRect();
+            measuredWidth = menu.offsetWidth || menuWidth;
+            measuredHeight = menu.offsetHeight || menuHeight;
+            update(liveViewport);
+        };
+        measure();
+        const resizeObserver = new ResizeObserver(measure);
+        resizeObserver.observe(container);
+        resizeObserver.observe(menu);
+        const unsubscribe = subscribeCanvasViewportPreview(container, update);
+        return () => {
+            resizeObserver.disconnect();
+            unsubscribe();
+        };
     }, [containerRef, menuHeight, menuWidth, pending.position, viewport, viewportSize.height, viewportSize.width]);
 
     return (
@@ -248,7 +281,7 @@ export function CanvasConnectionCreateMenu({ pending, viewport, viewportSize, co
             data-connection-create-menu
             aria-label={title}
             onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }}
-            style={{ width: menuWidth, maxHeight: Math.max(120, viewportSize.height - 84), left: initialPosition.left, top: initialPosition.top, zIndex, background: theme.spatial.elevated, borderColor: theme.toolbar.border, color: theme.node.text }}
+            style={{ width: menuWidth, maxHeight: Math.max(120, viewportSize.height - 84), left: 0, top: 0, transform: `translate3d(${initialPosition.left}px, ${initialPosition.top}px, 0)`, zIndex, background: theme.spatial.elevated, borderColor: theme.toolbar.border, color: theme.node.text }}
             onMouseDown={(event) => event.stopPropagation()}
             onPointerDownCapture={bringToFront}
             onFocusCapture={bringToFront}

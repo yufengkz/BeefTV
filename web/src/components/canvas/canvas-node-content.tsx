@@ -116,102 +116,104 @@ export type CanvasNodeContentProps = {
     onMediaPlayRequest?: (nodeId: string) => void;
 };
 
-export function CanvasNodeContent(props: CanvasNodeContentProps) {
-    usePluginSlot("canvas.node");
+function PluginCanvasNodeHost({
+    ownerPluginId,
+    slotRenderer,
+    pluginDefinition,
+    props,
+}: {
+    ownerPluginId: string;
+    slotRenderer: ReturnType<typeof getPluginCanvasNodeRenderer>;
+    pluginDefinition: NonNullable<ReturnType<typeof getNodeDefinition>>["plugin"];
+    props: CanvasNodeContentProps;
+}) {
     const { updateMetadata, updateNode, openVideoSegment } = useCanvasNodeActions();
     const upstreamNodes = useUpstreamNodes(props.node.id);
     const pluginInstallations = usePluginStore((state) => state.installations);
     const pluginStates = usePluginStore((state) => state.pluginStates);
     const runtimeStatuses = usePluginStore((state) => state.runtimeStatuses);
-    const operation = useOperationProgress(state => canvasNodeOperation(state.entries, props.projectId, props.node.id, props.node.metadata?.taskId));
-    if (props.node.type === CanvasNodeType.Upscale) return <span className="pointer-events-none select-none text-2xl" style={{ color: props.theme.node.muted }}>配置参数提升画质</span>;
-    if (isFileUploadOverlayActive(props.node.metadata)) return <CanvasFileUploadContent node={props.node} theme={props.theme} reduceMotion={props.reduceMediaEffects} />;
-    if (operation) return <CanvasNodeGenerationProgress node={props.node} theme={props.theme} operation={operation} onOpenTaskDetails={props.onOpenTaskDetails} onCancelTask={props.onCancelTask} />;
-    const hasCustomContent = usesCanvasCustomNodeContent(props.node, props.isEditingContent);
-    if (hasCustomContent && props.renderNodeContent) return props.renderNodeContent(props.node);
-
-    const slotRenderer = getPluginCanvasNodeRenderer(props.node.type);
-    const pluginDefinition = getNodeDefinition(props.node.type)?.plugin;
-    const ownerPluginId =
-        slotRenderer?.pluginId ?? pluginDefinition?.pluginId ?? getPluginCanvasNodeOwner(props.node.type);
-    if (ownerPluginId) {
-        const inst = pluginInstallations.find((item) => item.manifest.id === ownerPluginId);
-        const explicitlyConfigured = Boolean(inst) || ownerPluginId in pluginStates || ownerPluginId in runtimeStatuses;
-        if (explicitlyConfigured && !isPluginEffectivelyEnabled(ownerPluginId, inst?.enabled)) {
-            const pluginName = inst?.manifest.name || getRegisteredPlugin(ownerPluginId)?.manifest.name || ownerPluginId;
-            return (
-                <div
-                    data-testid="canvas-disabled-plugin-node"
-                    className="flex h-full w-full items-center justify-center p-4 text-center text-xs"
-                    style={{ color: props.theme.node.placeholder }}
-                >
-                    需要启用 {pluginName} 插件
-                </div>
-            );
-        }
-        const CustomComp = slotRenderer?.contribution.component as ComponentType<Record<string, unknown>> | undefined;
-        if (CustomComp) {
-            const handleUpdatePluginData = (patch: Record<string, unknown>) => {
-                updateMetadata?.(props.node.id, {
-                    pluginData: { ...(props.node.metadata?.pluginData ?? {}), ...patch },
-                });
-            };
-            return (
-                <PluginCanvasNodeErrorBoundary pluginId={ownerPluginId}>
-                    <CustomComp
-                        node={props.node}
-                        nodeId={props.node.id}
-                        projectId={props.projectId}
-                        selected={false}
-                        theme={props.theme.canvas.background === "#f0f0f0" ? "light" : "dark"}
-                        canvasTheme={props.theme}
-                        data={props.node.metadata?.pluginData ?? {}}
-                        upstreamNodes={upstreamNodes}
-                        updateData={handleUpdatePluginData}
-                        updateNodeData={handleUpdatePluginData}
-                        updateMetadata={updateMetadata}
-                        updateNode={updateNode}
-                        openVideoSegment={openVideoSegment}
-                        onContentChange={props.onContentChange}
-                        updateContent={(next: string) => props.onContentChange(props.node.id, next)}
-                    />
-                </PluginCanvasNodeErrorBoundary>
-            );
-        }
-        if (!pluginDefinition && !explicitlyConfigured) {
-            const pluginName =
-                getKnownExternalCanvasNodePlugin(props.node.type)?.pluginName ||
-                getRegisteredPlugin(ownerPluginId)?.manifest.name ||
-                ownerPluginId;
-            return (
-                <div
-                    data-testid="canvas-uninstalled-plugin-node"
-                    className="flex h-full w-full flex-col items-center justify-center gap-2.5 p-4 text-center text-xs"
-                    style={{ color: props.theme.node.placeholder }}
-                >
-                    <span>需要安装「{pluginName}」插件后才能使用此节点</span>
-                    {!props.readOnly ? (
-                        <button
-                            type="button"
-                            data-canvas-no-zoom
-                            className="inline-flex items-center justify-center rounded border px-3 py-1 font-medium focus-visible:outline focus-visible:outline-2"
-                            style={{ borderColor: props.theme.node.stroke, color: props.theme.node.text }}
-                            onPointerDown={(event) => event.stopPropagation()}
-                            onMouseDown={(event) => event.stopPropagation()}
-                            onDoubleClick={(event) => event.stopPropagation()}
-                            onClick={(event) => {
-                                event.stopPropagation();
-                                navigatePluginHost("/plugins");
-                            }}
-                        >
-                            前往插件中心安装
-                        </button>
-                    ) : null}
-                </div>
-            );
-        }
+    const inst = pluginInstallations.find((item) => item.manifest.id === ownerPluginId);
+    const explicitlyConfigured = Boolean(inst) || ownerPluginId in pluginStates || ownerPluginId in runtimeStatuses;
+    if (explicitlyConfigured && !isPluginEffectivelyEnabled(ownerPluginId, inst?.enabled)) {
+        const pluginName = inst?.manifest.name || getRegisteredPlugin(ownerPluginId)?.manifest.name || ownerPluginId;
+        return (
+            <div
+                data-testid="canvas-disabled-plugin-node"
+                className="flex h-full w-full items-center justify-center p-4 text-center text-xs"
+                style={{ color: props.theme.node.placeholder }}
+            >
+                需要启用 {pluginName} 插件
+            </div>
+        );
     }
+    const CustomComp = slotRenderer?.contribution.component as ComponentType<Record<string, unknown>> | undefined;
+    if (CustomComp) {
+        const handleUpdatePluginData = (patch: Record<string, unknown>) => {
+            updateMetadata?.(props.node.id, {
+                pluginData: { ...(props.node.metadata?.pluginData ?? {}), ...patch },
+            });
+        };
+        return (
+            <PluginCanvasNodeErrorBoundary pluginId={ownerPluginId}>
+                <CustomComp
+                    node={props.node}
+                    nodeId={props.node.id}
+                    projectId={props.projectId}
+                    selected={false}
+                    theme={props.theme.canvas.background === "#f0f0f0" ? "light" : "dark"}
+                    canvasTheme={props.theme}
+                    data={props.node.metadata?.pluginData ?? {}}
+                    upstreamNodes={upstreamNodes}
+                    updateData={handleUpdatePluginData}
+                    updateNodeData={handleUpdatePluginData}
+                    updateMetadata={updateMetadata}
+                    updateNode={updateNode}
+                    openVideoSegment={openVideoSegment}
+                    onContentChange={props.onContentChange}
+                    updateContent={(next: string) => props.onContentChange(props.node.id, next)}
+                />
+            </PluginCanvasNodeErrorBoundary>
+        );
+    }
+    if (!pluginDefinition && !explicitlyConfigured) {
+        const pluginName =
+            getKnownExternalCanvasNodePlugin(props.node.type)?.pluginName ||
+            getRegisteredPlugin(ownerPluginId)?.manifest.name ||
+            ownerPluginId;
+        return (
+            <div
+                data-testid="canvas-uninstalled-plugin-node"
+                className="flex h-full w-full flex-col items-center justify-center gap-2.5 p-4 text-center text-xs"
+                style={{ color: props.theme.node.placeholder }}
+            >
+                <span>需要安装「{pluginName}」插件后才能使用此节点</span>
+                {!props.readOnly ? (
+                    <button
+                        type="button"
+                        data-canvas-no-zoom
+                        className="inline-flex items-center justify-center rounded border px-3 py-1 font-medium focus-visible:outline focus-visible:outline-2"
+                        style={{ borderColor: props.theme.node.stroke, color: props.theme.node.text }}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onMouseDown={(event) => event.stopPropagation()}
+                        onDoubleClick={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            navigatePluginHost("/plugins");
+                        }}
+                    >
+                        前往插件中心安装
+                    </button>
+                ) : null}
+            </div>
+        );
+    }
+    return renderStandardNodeContent(props, pluginDefinition);
+}
 
+function renderStandardNodeContent(
+    props: CanvasNodeContentProps,
+    pluginDefinition: NonNullable<ReturnType<typeof getNodeDefinition>>["plugin"],
+) {
     if (props.isBatchRoot) return <ImageNodeContent {...props} />;
     if (props.node.metadata?.status === "loading") return <CanvasNodeGenerationProgress node={props.node} theme={props.theme} onOpenTaskDetails={props.onOpenTaskDetails} onCancelTask={props.onCancelTask} />;
     if (props.node.metadata?.status === "error") {
@@ -231,6 +233,33 @@ export function CanvasNodeContent(props: CanvasNodeContentProps) {
     if (pluginDefinition) return <PluginCanvasNodeContent {...props} schema={pluginDefinition.schema} />;
     const Renderer = nodeContentRenderers[props.node.type];
     return Renderer ? <Renderer {...props} /> : <UnknownNodeContent theme={props.theme} />;
+}
+
+export function CanvasNodeContent(props: CanvasNodeContentProps) {
+    usePluginSlot("canvas.node");
+    const operation = useOperationProgress(state => canvasNodeOperation(state.entries, props.projectId, props.node.id, props.node.metadata?.taskId));
+    if (props.node.type === CanvasNodeType.Upscale) return <span className="pointer-events-none select-none text-2xl" style={{ color: props.theme.node.muted }}>配置参数提升画质</span>;
+    if (isFileUploadOverlayActive(props.node.metadata)) return <CanvasFileUploadContent node={props.node} theme={props.theme} reduceMotion={props.reduceMediaEffects} />;
+    if (operation) return <CanvasNodeGenerationProgress node={props.node} theme={props.theme} operation={operation} onOpenTaskDetails={props.onOpenTaskDetails} onCancelTask={props.onCancelTask} />;
+    const hasCustomContent = usesCanvasCustomNodeContent(props.node, props.isEditingContent);
+    if (hasCustomContent && props.renderNodeContent) return props.renderNodeContent(props.node);
+
+    const slotRenderer = getPluginCanvasNodeRenderer(props.node.type);
+    const pluginDefinition = getNodeDefinition(props.node.type)?.plugin;
+    const ownerPluginId =
+        slotRenderer?.pluginId ?? pluginDefinition?.pluginId ?? getPluginCanvasNodeOwner(props.node.type);
+    if (ownerPluginId) {
+        return (
+            <PluginCanvasNodeHost
+                ownerPluginId={ownerPluginId}
+                slotRenderer={slotRenderer}
+                pluginDefinition={pluginDefinition}
+                props={props}
+            />
+        );
+    }
+
+    return renderStandardNodeContent(props, pluginDefinition);
 }
 
 function PluginCanvasNodeContent({ node, theme, schema }: CanvasNodeContentProps & { schema: Record<string, unknown> }) {

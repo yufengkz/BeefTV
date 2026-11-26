@@ -801,6 +801,7 @@ export function useCanvasConnectionController({
             setMouseWorld(point);
         };
         const handlePointerMove = (event: PointerEvent) => {
+            if (!connectingParamsRef.current && !batchConnectionPreviewRef.current) return;
             // Pointer events can arrive faster than the canvas can paint. Keep
             // only the latest position and update the preview once per frame,
             // which prevents redundant React/Leafer work and visible jitter.

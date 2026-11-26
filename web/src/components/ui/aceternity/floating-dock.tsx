@@ -123,6 +123,7 @@ export const FloatingDock = forwardRef<HTMLDivElement, FloatingDockProps>(functi
     const scrollable = coarsePointer || narrow;
     const motionEnabled = !reducedMotion && !scrollable;
     const metrics = coarsePointer ? TOUCH_DOCK_METRICS[size] : DOCK_METRICS[size];
+    const magnificationEnabled = motionEnabled && !showLabels && metrics.distance > 0 && metrics.magnified !== metrics.base;
 
     return (
         <motion.div
@@ -160,10 +161,8 @@ export const FloatingDock = forwardRef<HTMLDivElement, FloatingDockProps>(functi
                 className,
             )}
             style={style}
-            onPointerMove={(event) => {
-                if (motionEnabled) mouseX.set(event.clientX);
-            }}
-            onPointerLeave={() => mouseX.set(Number.POSITIVE_INFINITY)}
+            onPointerMove={magnificationEnabled ? (event) => mouseX.set(event.clientX) : undefined}
+            onPointerLeave={magnificationEnabled ? () => mouseX.set(Number.POSITIVE_INFINITY) : undefined}
         >
             {renderDockItems(items, { mouseX, metrics, motionEnabled: motionEnabled && !showLabels, compact: size === "compact", showLabel: showLabels })}
         </motion.div>
@@ -229,14 +228,15 @@ function DockCommandButton({ command, mouseX, metrics, motionEnabled, compact, s
     const ref = useRef<HTMLSpanElement>(null);
     const [focused, setFocused] = useState(false);
     const [hovered, setHovered] = useState(false);
+    const magnify = motionEnabled && metrics.distance > 0 && metrics.magnified !== metrics.base;
     const distance = useTransform(mouseX, (value) => {
-        if (!motionEnabled || !Number.isFinite(value)) return Number.POSITIVE_INFINITY;
+        if (!magnify || !Number.isFinite(value)) return Number.POSITIVE_INFINITY;
         const bounds = ref.current?.getBoundingClientRect();
         if (!bounds) return Number.POSITIVE_INFINITY;
         return value - bounds.left - bounds.width / 2;
     });
-    const itemTarget = useTransform(distance, (value) => proximitySize(value, metrics.base, metrics.magnified, metrics.distance, motionEnabled));
-    const iconTarget = useTransform(distance, (value) => proximitySize(value, metrics.icon, metrics.iconMagnified, metrics.distance, motionEnabled));
+    const itemTarget = useTransform(distance, (value) => proximitySize(value, metrics.base, metrics.magnified, metrics.distance, magnify));
+    const iconTarget = useTransform(distance, (value) => proximitySize(value, metrics.icon, metrics.iconMagnified, metrics.distance, magnify));
     const itemSize = useSpring(itemTarget, aceternityMotion.spring.dock);
     const iconSize = useSpring(iconTarget, aceternityMotion.spring.dock);
     // 鼠标点击产生的 focus 不能阻塞提示收起，只有键盘可见焦点才持续显示提示。

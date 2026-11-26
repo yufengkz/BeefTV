@@ -28,6 +28,34 @@ type CanvasLodLayerProps = {
 const POINTER_IGNORE_SELECTOR = "[data-canvas-no-zoom],[data-connection-create-menu],[data-connection-id],.ant-modal,.ant-popover,.ant-dropdown,.ant-select-dropdown,.ant-picker-dropdown";
 const NODE_RADIUS = 12;
 const LOD_BACKING_RELEASE_MS = 30_000;
+const LOD_TITLE_FONT = '500 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+const LOD_TITLE_CACHE_LIMIT = 512;
+const lodTitleCache = new Map<string, string>();
+
+type PendingLodTitle = {
+    title: string;
+    sx: number;
+    sy: number;
+    maxWidthPx: number;
+    color: string;
+};
+
+function resolveTruncatedLodTitle(context: CanvasRenderingContext2D, title: string, maxWidthPx: number): string {
+    if (typeof context.measureText !== "function") return title;
+    const bucketWidth = Math.max(24, Math.floor(maxWidthPx / 8) * 8);
+    const cacheKey = `${title}\0${bucketWidth}`;
+    const cached = lodTitleCache.get(cacheKey);
+    if (cached !== undefined) return cached;
+    let label = title;
+    const measuredWidth = context.measureText(label).width;
+    if (measuredWidth > bucketWidth) {
+        const approxChars = Math.max(4, Math.floor((bucketWidth / Math.max(1, measuredWidth)) * label.length) - 1);
+        label = `${label.slice(0, approxChars)}…`;
+    }
+    if (lodTitleCache.size >= LOD_TITLE_CACHE_LIMIT) lodTitleCache.clear();
+    lodTitleCache.set(cacheKey, label);
+    return label;
+}
 
 function lodPixelRatio() {
     return Math.min(2, Math.max(1, window.devicePixelRatio || 1));
@@ -79,9 +107,12 @@ export function CanvasLodLayer(props: CanvasLodLayerProps) {
         context.clearRect(0, 0, canvas.width, canvas.height);
         const viewport = viewportRef.current;
         const k = viewport.k;
+        const container = propsRef.current.containerRef.current;
+        const isInteracting = container?.dataset.canvasViewportInteracting === "true" || container?.dataset.canvasNodeDragging === "true";
+        const allowQueue = !isInteracting;
         context.setTransform(dpr * k, 0, 0, dpr * k, dpr * viewport.x, dpr * viewport.y);
         context.imageSmoothingEnabled = true;
-        context.imageSmoothingQuality = "medium";
+        context.imageSmoothingQuality = isInteracting ? "low" : "medium";
         const viewLeft = -viewport.x / k;
         const viewTop = -viewport.y / k;
         const viewRight = viewLeft + width / k;
@@ -90,8 +121,7 @@ export function CanvasLodLayer(props: CanvasLodLayerProps) {
         const radius = NODE_RADIUS * k >= 1.5 ? NODE_RADIUS : 0;
         const drag = dragRef.current;
         const requestRedraw = scheduleDrawRef.current;
-        const container = propsRef.current.containerRef.current;
-        const allowQueue = container?.dataset.canvasViewportInteracting !== "true" && container?.dataset.canvasNodeDragging !== "true";
+        const pendingTitles: PendingLodTitle[] = [];
         for (const node of orderedRef.current) {
             const moved = drag?.nodeIds.has(node.id);
             const x = node.position.x + (moved ? drag!.x : 0);
@@ -106,8 +136,9 @@ export function CanvasLodLayer(props: CanvasLodLayerProps) {
                 context.strokeStyle = theme.node.stroke;
                 context.lineWidth = pixel;
                 for (const offset of [2, 1]) {
-                    fillBox(context, { x: x + 18 * offset, y: y + 10 * offset, width: w, height: h }, radius);
-                    context.stroke();
+                    const stackBox = { x: x + 18 * offset, y: y + 10 * offset, width: w, height: h };
+                    fillBox(context, stackBox, radius);
+                    strokeBox(context, stackBox, radius);
                 }
             }
             if (isMedia) {
@@ -130,13 +161,40 @@ export function CanvasLodLayer(props: CanvasLodLayerProps) {
                 context.lineWidth = 2 * pixel;
                 strokeBox(context, box, radius);
             }
-            if (selectedNodeIds.has(node.id)) {
+            const isSelected = selectedNodeIds.has(node.id);
+            if (isSelected) {
                 context.strokeStyle = theme.node.activeStroke;
                 context.lineWidth = 2 * pixel;
                 strokeBox(context, { x: x - 2 * pixel, y: y - 2 * pixel, width: w + 4 * pixel, height: h + 4 * pixel }, radius);
             }
             if (node.type !== CanvasNodeType.Upscale && !propsRef.current.pinnedNodeIds?.has(node.id) && !node.metadata?.reusableWorkflow) {
-                drawNodeTitle(context, node.title, box, k, selectedNodeIds.has(node.id) ? theme.node.text : theme.node.label);
+                const trimmed = node.title?.trim();
+                const screenWidth = w * k;
+                if (trimmed && screenWidth >= 28) {
+                    pendingTitles.push({
+                        title: trimmed,
+                        sx: viewport.x + x * k,
+                        sy: viewport.y + y * k - 5,
+                        maxWidthPx: Math.max(screenWidth, Math.min(180, screenWidth * 1.35)),
+                        color: isSelected ? theme.node.text : theme.node.label,
+                    });
+                }
+            }
+        }
+        // Draw all titles in a single screen-space pass with a constant 11px font
+        // so macOS CoreText keeps a 100% glyph cache hit rate during zoom/pan.
+        if (pendingTitles.length > 0 && typeof context.fillText === "function") {
+            context.setTransform(dpr, 0, 0, dpr, 0, 0);
+            context.font = LOD_TITLE_FONT;
+            context.textBaseline = "bottom";
+            let lastColor = "";
+            for (const item of pendingTitles) {
+                if (item.color !== lastColor) {
+                    context.fillStyle = item.color;
+                    lastColor = item.color;
+                }
+                const label = resolveTruncatedLodTitle(context, item.title, item.maxWidthPx);
+                context.fillText(label, item.sx, item.sy, item.maxWidthPx);
             }
         }
     }, []);
@@ -371,9 +429,7 @@ function isOverviewTarget(target: EventTarget | null) {
 
 function fillBox(context: CanvasRenderingContext2D, box: { x: number; y: number; width: number; height: number }, radius: number) {
     if (!radius || typeof context.roundRect !== "function") {
-        context.beginPath();
-        context.rect(box.x, box.y, box.width, box.height);
-        context.fill();
+        context.fillRect(box.x, box.y, box.width, box.height);
         return;
     }
     context.beginPath();
@@ -382,9 +438,12 @@ function fillBox(context: CanvasRenderingContext2D, box: { x: number; y: number;
 }
 
 function strokeBox(context: CanvasRenderingContext2D, box: { x: number; y: number; width: number; height: number }, radius: number) {
+    if (!radius || typeof context.roundRect !== "function") {
+        context.strokeRect(box.x, box.y, box.width, box.height);
+        return;
+    }
     context.beginPath();
-    if (radius && typeof context.roundRect === "function") context.roundRect(box.x, box.y, box.width, box.height, radius);
-    else context.rect(box.x, box.y, box.width, box.height);
+    context.roundRect(box.x, box.y, box.width, box.height, radius);
     context.stroke();
 }
 
@@ -421,22 +480,4 @@ function drawTextHint(context: CanvasRenderingContext2D, box: { x: number; y: nu
         context.fillRect(box.x + inset, y, width, lineHeight * 0.6);
     }
     context.globalAlpha = 1;
-}
-
-function drawNodeTitle(context: CanvasRenderingContext2D, title: string, box: { x: number; y: number; width: number; height: number }, k: number, color: string) {
-    const trimmed = title?.trim();
-    if (!trimmed || box.width * k < 28 || typeof context.fillText !== "function") return;
-    const fontPx = 11 / k;
-    const maxWidth = Math.max(box.width, Math.min(180 / k, box.width * 1.35));
-    context.save();
-    context.font = `500 ${fontPx}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
-    context.fillStyle = color;
-    context.textBaseline = "bottom";
-    let label = trimmed;
-    if (typeof context.measureText === "function" && context.measureText(label).width > maxWidth) {
-        const approxChars = Math.max(4, Math.floor((maxWidth / Math.max(1, context.measureText(label).width)) * label.length) - 1);
-        label = `${label.slice(0, approxChars)}…`;
-    }
-    context.fillText(label, box.x, box.y - 5 / k, maxWidth);
-    context.restore();
 }

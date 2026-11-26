@@ -103,11 +103,14 @@ export function CanvasLeaferGraphicsLayer(props: CanvasLeaferGraphicsLayerProps)
                 syncViewport(viewportRef.current, size.width, size.height, overlay, propsRef.current);
                 rasterViewportRef.current = viewportRef.current;
             }
+            overlay.selection.visible = true;
             syncSelection(overlay.selection, selection, propsRef.current.theme);
+            syncOverlayHostVisibility(overlay);
         });
         const unsubscribeNodeDrag = subscribeCanvasNodeDragPreview(container, (preview) => {
             overlay.dragPreview = preview;
             syncLiveSelectionBounds(overlay, propsRef.current, viewportRef.current.k);
+            syncOverlayHostVisibility(overlay);
         });
         resize();
 
@@ -126,6 +129,7 @@ export function CanvasLeaferGraphicsLayer(props: CanvasLeaferGraphicsLayerProps)
         const overlay = overlayRef.current;
         if (!overlay) return;
         syncOverlayContent(overlay, props, viewportRef.current.k);
+        syncOverlayHostVisibility(overlay);
         if (hasVisibleOverlayContent(overlay) && !sameCanvasViewport(viewportRef.current, rasterViewportRef.current)) {
             const size = viewportSizeRef.current;
             syncViewport(viewportRef.current, size.width, size.height, overlay, props);
@@ -138,8 +142,9 @@ export function CanvasLeaferGraphicsLayer(props: CanvasLeaferGraphicsLayerProps)
         const container = props.containerRef.current;
         if (!overlay || !container) return;
         viewportRef.current = props.viewport;
-        const size = viewportSizeRef.current;
         const hadPreview = hasScenePreview(overlay);
+        if (!hadPreview && !hasVisibleOverlayContent(overlay)) return;
+        const size = viewportSizeRef.current;
         if (hadPreview || !sameCanvasViewport(props.viewport, rasterViewportRef.current)) {
             syncViewport(props.viewport, size.width, size.height, overlay, props);
         }
@@ -157,14 +162,15 @@ export function CanvasLeaferGraphicsLayer(props: CanvasLeaferGraphicsLayerProps)
         if (!overlay || !container) return;
         const size = viewportSizeRef.current;
         syncViewport(rasterViewportRef.current, size.width, size.height, overlay, props);
-        if (isViewportPreview(container, viewportRef.current, rasterViewportRef.current)) {
+        syncOverlayHostVisibility(overlay);
+        if (hasVisibleOverlayContent(overlay) && isViewportPreview(container, viewportRef.current, rasterViewportRef.current)) {
             applyScenePreview(viewportRef.current, rasterViewportRef.current, overlay);
         }
     }, [props.alignmentGuides, props.containerRef, props.theme]);
 
     return (
         <>
-            <div ref={overlayHostRef} data-canvas-leafer-overlay className="pointer-events-none absolute inset-0 z-[var(--z-canvas-overlay)] overflow-hidden" aria-hidden />
+            <div ref={overlayHostRef} data-canvas-leafer-overlay className="pointer-events-none absolute inset-0 z-[var(--z-canvas-overlay)] overflow-hidden" style={{ visibility: "hidden" }} aria-hidden />
         </>
     );
 }
@@ -293,6 +299,11 @@ function hasVisibleOverlayContent(overlay: OverlayScene) {
     );
 }
 
+function syncOverlayHostVisibility(overlay: OverlayScene) {
+    const next = hasVisibleOverlayContent(overlay) ? "visible" : "hidden";
+    if (overlay.host.style.visibility !== next) overlay.host.style.visibility = next;
+}
+
 function applyScenePreview(viewport: ViewportTransform, rasterViewport: ViewportTransform, ...scenes: LeaferScene[]) {
     // 将已栅格画面的屏幕坐标映射到实时视口，缩放手势期间不触碰 Leafer 场景树。
     const { ratio, x, y } = calculateCanvasPreviewTransform(viewport, rasterViewport);
@@ -357,5 +368,5 @@ function guidePath(viewport: ViewportTransform, width: number, height: number, g
 }
 
 function canvasPixelRatio() {
-    return Math.min(3, Math.max(1, window.devicePixelRatio || 1));
+    return Math.min(2, Math.max(1, window.devicePixelRatio || 1));
 }

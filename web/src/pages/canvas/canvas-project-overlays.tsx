@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useMemo } from "react";
 import { ArrowLeftRight } from "lucide-react";
 
 import { localAssetToInsertPayload } from "@/lib/canvas/asset-insert-payload";
@@ -192,6 +192,10 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
     };
     const { renderCanvasNodePanel, retryCanvasNode } = actions;
     const isUpscalePanel = dialogNode?.type === CanvasNodeType.Upscale;
+    const trayLibraryAssets = useMemo(
+        () => assets.filter((asset): asset is Extract<typeof asset, { kind: "image" | "video" | "audio" | "text" }> => ["image", "video", "audio", "text"].includes(asset.kind)),
+        [assets],
+    );
 
     return (
         <>
@@ -389,7 +393,7 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                     onWheel={(event) => event.stopPropagation()}
                 >
                     <CanvasAssetTray
-                        libraryAssets={assets.filter((asset): asset is Extract<typeof asset, { kind: "image" | "video" | "audio" | "text" }> => ["image", "video", "audio", "text"].includes(asset.kind))}
+                        libraryAssets={trayLibraryAssets}
                         canvasImages={canvasImageNodes}
                         showLibrary={!currentProject?.projectId}
                         activeNodeId={selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null}

@@ -207,6 +207,10 @@ export function useCanvasRenderModel({
         return geometryNodesRef.current;
     }, [nodes]);
     const nodeSpatialIndex = useMemo(() => buildCanvasSpatialIndex(geometryNodes.map((node) => ({ id: node.id, bounds: canvasNodeBounds(node), value: node.id }))), [geometryNodes]);
+    const allDisplayableLodNodes = useMemo(
+        () => nodes.filter((node) => !isFrameNode(node) && !renderHiddenNodeIds.has(node.id)),
+        [nodes, renderHiddenNodeIds],
+    );
     const renderedNodeIdsRef = useRef<Set<string>>(new Set());
     const retainedNodeIdsRef = useRef<Set<string>>(new Set());
     const domNodeIdsRef = useRef<Set<string>>(new Set());
@@ -279,7 +283,7 @@ export function useCanvasRenderModel({
         if (nextLodActive) {
             // The overview canvas culls each frame against the live camera, so
             // it receives every displayable node instead of a stale window.
-            nextLod = nodes.filter((node) => !isFrameNode(node) && !renderHiddenNodeIds.has(node.id));
+            nextLod = allDisplayableLodNodes;
             const dragging = Boolean(dragPreview?.nodeIds.size);
             // Cards already mounted when the gesture began stay in the DOM tree
             // and are hidden via CSS display:none while the overview canvas is
@@ -300,7 +304,7 @@ export function useCanvasRenderModel({
         const stableLod = previousLod.length === nextLod.length && nextLod.every((node, index) => node === previousLod[index]) ? previousLod : nextLod;
         lodNodesRef.current = stableLod;
         return { visibleNodes: nextVisible, lodNodes: stableLod, lodActive: nextLodActive, lodEnterScale };
-    }, [dragPreview, lodPinnedNodeIds, nodeById, nodeIndexById, nodeSpatialIndex, nodes, renderBounds, renderHiddenNodeIds, selectedNodeIds, viewport.k, viewportInteracting]);
+    }, [allDisplayableLodNodes, dragPreview, lodPinnedNodeIds, nodeById, nodeIndexById, nodeSpatialIndex, renderBounds, renderHiddenNodeIds, selectedNodeIds, viewport.k, viewportInteracting]);
     useEffect(() => {
         domNodeIdsRef.current = new Set(visibleNodes.map((node) => node.id));
         // Enter/retain hysteresis tracks what is displayed in the camera window.
@@ -482,17 +486,19 @@ export function useCanvasRenderModel({
     }, [activeNodeId, dialogNodeId, nodeById, visibleNodes]);
     const canvasResourceReferencesRef = useRef<CanvasResourceReference[]>([]);
     const canvasResourceReferences = useMemo(() => {
+        if (viewportInteracting && canvasResourceReferencesRef.current.length > 0) return canvasResourceReferencesRef.current;
         const next = buildCanvasResourceReferences(semanticNodes, connections, dialogNodeId || activeNodeId, resourceReferenceTargetNodes);
         return canvasResourceReferencesRef.current = reuseCanvasResourceReferences(canvasResourceReferencesRef.current, next);
-    }, [activeNodeId, connections, dialogNodeId, resourceReferenceTargetNodes, semanticNodes]);
+    }, [activeNodeId, connections, dialogNodeId, resourceReferenceTargetNodes, semanticNodes, viewportInteracting]);
     const resourceReferenceByNodeId = useMemo(() => new Map(canvasResourceReferences.map((reference) => [reference.nodeId, reference])), [canvasResourceReferences]);
     const skillMentionReferences = useMemo(() => buildSkillMentionReferences(addedSkills), [addedSkills]);
     const mentionReferencesRef = useRef(new Map<string, CanvasResourceReference[]>());
     const mentionReferencesByNodeId = useMemo(() => {
+        if (viewportInteracting && mentionReferencesRef.current.size > 0) return mentionReferencesRef.current;
         const map = buildCanvasNodeMentionReferenceMap(semanticNodes, connections, visibleNodes);
         map.forEach((references, nodeId) => map.set(nodeId, reuseCanvasResourceReferences(mentionReferencesRef.current.get(nodeId), skillMentionReferences.length ? [...references, ...skillMentionReferences] : references)));
         return mentionReferencesRef.current = map;
-    }, [connections, semanticNodes, skillMentionReferences, visibleNodes]);
+    }, [connections, semanticNodes, skillMentionReferences, viewportInteracting, visibleNodes]);
 
     return {
         activeDirectorNode,

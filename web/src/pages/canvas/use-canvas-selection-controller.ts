@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type RefObject, type SetStateAction } from "react";
 
-import { applyCanvasNodeDragPreview, applyCanvasNodeSelectionPreview, applyCanvasSelectionPreview } from "@/lib/canvas/canvas-live-viewport";
+import { applyCanvasNodeDragPreview, applyCanvasNodeSelectionPreview, applyCanvasSelectionPreview, setCanvasNodeDraggingFlag } from "@/lib/canvas/canvas-live-viewport";
 import { calculateNodeAlignment, createNodeAlignmentContext, sameStringSet, type NodeAlignmentContext } from "@/lib/canvas/canvas-project-domain";
 import { applyFrameDrop, buildCanvasFrameDropIndex, findFrameDropTargetFromIndex, getFrameChildIds, isFrameNode } from "@/lib/canvas/canvas-frame";
 import { applyCanvasSelectionStrategy, canvasSelectionHitsBounds, createCanvasSelectionBounds, createCanvasSelectionSpatialIndexCache, resolveCanvasSelectionHitMode, resolveCanvasSelectionPreviewDelta, resolveCanvasSelectionStrategy } from "@/lib/canvas/canvas-selection";
@@ -238,7 +238,7 @@ export function useCanvasSelectionController({
         alignmentContextRef.current = createNodeAlignmentContext(currentNodes, initialSelectedNodes);
         lastFrameDropCheckRef.current = 0;
         setIsNodeDragging(true);
-        if (containerRef.current) containerRef.current.dataset.canvasNodeDragging = "true";
+        setCanvasNodeDraggingFlag(containerRef.current, true);
         setAlignmentGuides({});
         setDragPreview({ x: 0, y: 0, nodeIds: draggedRenderNodeIdSet });
         applyCanvasNodeDragPreview(containerRef.current, { x: 0, y: 0, nodeIds: draggedRenderNodeIdSet });
@@ -265,7 +265,7 @@ export function useCanvasSelectionController({
         historyPausedRef.current = false;
         nodeDraggingRef.current = false;
         applyCanvasNodeDragPreview(containerRef.current, null);
-        delete containerRef.current?.dataset.canvasNodeDragging;
+        setCanvasNodeDraggingFlag(containerRef.current, false);
         setIsNodeDragging(false);
         setDragPreview(null);
         setAlignmentGuides({});
@@ -431,7 +431,7 @@ export function useCanvasSelectionController({
             if (dragFrameRef.current) cancelAnimationFrame(dragFrameRef.current);
             if (selectionFrameRef.current) cancelAnimationFrame(selectionFrameRef.current);
             applyCanvasNodeDragPreview(containerRef.current, null);
-            delete containerRef.current?.dataset.canvasNodeDragging;
+            setCanvasNodeDraggingFlag(containerRef.current, false);
             window.removeEventListener("mousemove", onMouseMove);
             window.removeEventListener("mouseup", handleMouseUp);
             window.removeEventListener("pointermove", onPointerMove);

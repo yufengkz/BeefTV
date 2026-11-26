@@ -476,12 +476,12 @@
     pointer-events: none;
 }
 
-/* LibTV 风格拖拽反馈：拖拽中的卡片保持抓取光标并抬高阴影，避免与画布背景融在一起。 */
+/* LibTV 风格拖拽反馈：仅对正在拖拽的卡片抬高阴影，避免拖拽单个节点时重绘整张画布所有卡片阴影。 */
 [data-canvas-node-dragging="true"] .node-element[data-node-id] {
     cursor: grabbing;
 }
 
-[data-canvas-node-dragging="true"] .node-element[data-node-id] .canvas-node-shell {
+[data-canvas-node-dragging="true"] .node-element[data-canvas-node-dragged="true"] .canvas-node-shell {
     box-shadow: 0 14px 34px rgba(0, 0, 0, .42);
 }
 

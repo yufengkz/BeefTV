@@ -31,37 +31,46 @@
     }
 
     @supports (font: -apple-system-body) {
-        /* Screen-sized titles counter-scale during zoom. Keep their repaint
-           separate from media; otherwise each title dirties a shared surface
-           containing the full image. Use this only for windows of up to 32
-           mounted nodes and outside reduced-effects mode so zoomed-in dense
-           canvases do not exhaust GPU backing stores. */
-        [data-canvas-world-raster-layer]:not(:has(> .node-element:nth-of-type(33))) > .node-element:not([data-reduce-media-effects="true"]) > .canvas-node-external-header,
-        [data-canvas-world-raster-layer]:not(:has(> .node-element:nth-of-type(33))) > .node-element:not([data-reduce-media-effects="true"]) > .canvas-node-shell {
+        /* Screen-sized titles counter-scale during zoom. Promote only the lightweight
+           title bar during active zoom gestures so its repaint stays isolated from
+           heavy media surfaces without allocating dozens of full-size Retina CALayers
+           on .canvas-node-shell or running :has() structural queries on every frame. */
+        [data-canvas-viewport-zooming="true"] .node-element:not([data-reduce-media-effects="true"]) > .canvas-node-external-header {
             will-change: transform;
         }
     }
 
     [data-canvas-viewport-interacting="true"] :where(.canvas-connection-flow, .canvas-connection-comet, .canvas-connection-draft) { animation: none !important; }
     .canvas-editor-shell[data-canvas-editor-panel-open="true"] :where(.canvas-connection-flow, .canvas-connection-comet) { animation: none !important; }
-    [data-canvas-viewport-interacting="true"] :where(.canvas-node-toolbar, [data-canvas-node-panel]) { will-change: transform; }
+    :is(.canvas-editor-shell, [data-canvas-viewport])[data-canvas-viewport-interacting="true"] :where(.canvas-node-toolbar, [data-canvas-node-panel]) { will-change: transform; }
 
-    [data-canvas-viewport-interacting="true"] :where(.canvas-node-toolbar, .canvas-node-toolbar > div, [data-canvas-node-panel], [data-canvas-node-panel] .canvas-floating-panel, [data-canvas-node-panel] .canvas-node-panel-placement-change) {
+    :is(.canvas-editor-shell, [data-canvas-viewport]):is([data-canvas-viewport-interacting="true"], [data-canvas-node-dragging="true"]) :where(.canvas-node-toolbar, .canvas-node-toolbar > div, [data-canvas-node-panel], [data-canvas-node-panel] .canvas-floating-panel, [data-canvas-node-panel] .canvas-node-panel-placement-change, .canvas-folder-preview, .canvas-folder-front-media > img) {
         animation-play-state: paused !important;
         filter: none !important;
-        backdrop-filter: none !important;
     }
 
-    /* 节点内的徽章和按钮也用了毛玻璃。平移、缩放、拖动节点及多节点性能模式下关掉逐帧采样模糊。 */
+    /* 浮层工具栏（在 viewport 同级壳层内）与节点内徽章/文件夹均用了毛玻璃。
+       平移、缩放、拖动节点及多节点性能模式下关掉逐帧采样模糊，避免 macOS WKWebView/CoreAnimation 每帧回读整屏重模糊。 */
+    :is(.canvas-editor-shell, [data-canvas-viewport]):is([data-canvas-viewport-interacting="true"], [data-canvas-node-dragging="true"]) :where(.canvas-topbar-cluster, .canvas-floating-dock, .canvas-asset-tray-panel, [data-canvas-minimap], .canvas-node-toolbar, .canvas-node-toolbar > div, [data-canvas-node-panel], [data-canvas-node-panel] .canvas-floating-panel, .aceternity-floating-panel),
     :is([data-canvas-viewport-interacting="true"], [data-canvas-node-dragging="true"]) [data-canvas-world-layer] :where(*, *::before, *::after),
     [data-canvas-world-layer] [data-reduce-media-effects="true"] :where(*, *::before, *::after) {
         -webkit-backdrop-filter: none !important;
         backdrop-filter: none !important;
     }
 
-    /* 平移、缩放期间每条连线只画一条单色主线：底衬描边、光晕、端点、流光都先不画。
-       透明的点击路径不产生绘制，保留不动。 */
-    [data-canvas-viewport-interacting="true"] g[data-canvas-connection-id] > :not(.canvas-connection-line, [data-connection-id], defs) { display: none; }
+    /* 触控板双指滚动/缩放时指针滑过节点不触发标题展宽重排或文件夹悬浮动画。 */
+    [data-canvas-viewport-interacting="true"] .canvas-node-external-header:not([data-editing="true"]) {
+        width: var(--canvas-node-header-width);
+    }
+
+    [data-canvas-viewport-interacting="true"] .canvas-folder-preview,
+    [data-canvas-viewport-interacting="true"] .canvas-folder-preview :where(.canvas-folder-front, .canvas-folder-preview-card) {
+        transition: none;
+    }
+
+    /* 平移、缩放期间每条连线只画一条单色主线：底衬描边、光晕、端点、流光先隐藏绘制，
+       使用 visibility: hidden 保留 SVG 渲染树，避免手势起止时 WebKit 反复重建数百个 SVG 节点。 */
+    [data-canvas-viewport-interacting="true"] g[data-canvas-connection-id] > :not(.canvas-connection-line, [data-connection-id], defs) { visibility: hidden; }
 
     /* 缩放进入概览画布时，手势期间保留在 DOM 中的非固定卡片仅隐藏绘制与命中，避免 display: none 重建渲染树与合成层。 */
     [data-canvas-lod-dom-hidden="true"] .node-element:not([data-node-lod-pinned="true"]) { visibility: hidden !important; pointer-events: none !important; }

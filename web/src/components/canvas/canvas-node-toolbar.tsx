@@ -143,32 +143,55 @@ export function CanvasNodeToolbar({
         }
         let disposed = false;
         let queued = false;
+        let pendingViewport: ViewportTransform | null = null;
+        let liveViewport: ViewportTransform = viewport;
         let containerRect = container.getBoundingClientRect();
         let toolbarWidth = toolbarRef.current?.offsetWidth || 0;
         let toolbarHeight = toolbarRef.current?.offsetHeight || 40;
-        const update = () => {
-            const nodeRect = element.getBoundingClientRect();
-            const preferredLeft = nodeRect.left - containerRect.left + nodeRect.width / 2;
+        let occludingRects: Array<{ left: number; right: number; top: number; bottom: number }> = [];
+        const refreshOccludingRects = () => {
+            const occludingPanels = [
+                ...Array.from(container.querySelectorAll<HTMLElement>("[data-canvas-node-panel]")),
+                ...Array.from(document.querySelectorAll<HTMLElement>(".canvas-agent-panel")),
+            ];
+            occludingRects = occludingPanels.map((panel) => {
+                const panelRect = panel.getBoundingClientRect();
+                return {
+                    left: panelRect.left - containerRect.left,
+                    right: panelRect.right - containerRect.left,
+                    top: panelRect.top - containerRect.top,
+                    bottom: panelRect.bottom - containerRect.top,
+                };
+            });
+        };
+        const update = (nextViewport?: ViewportTransform) => {
+            if (nextViewport) liveViewport = nextViewport;
+            // Compute screen position in O(1) math during preview frames so panning/zooming
+            // never flushes WebKit layout with getBoundingClientRect() or document queries.
+            const isPreview = Boolean(nextViewport);
+            let preferredLeft: number;
+            let above: number;
+            if (isPreview) {
+                const nodeLeft = liveViewport.x + node.position.x * liveViewport.k;
+                const nodeTop = liveViewport.y + node.position.y * liveViewport.k;
+                const nodeWidth = node.width * liveViewport.k;
+                preferredLeft = nodeLeft + nodeWidth / 2;
+                above = nodeTop - 30;
+            } else {
+                const nodeRect = element.getBoundingClientRect();
+                preferredLeft = nodeRect.left - containerRect.left + nodeRect.width / 2;
+                above = nodeRect.top - containerRect.top - 30;
+            }
             const halfToolbar = toolbarWidth / 2;
             const canClamp = toolbarWidth > 0 && toolbarWidth <= containerRect.width - 20;
             let left = canClamp ? Math.min(Math.max(preferredLeft, halfToolbar + 10), containerRect.width - halfToolbar - 10) : preferredLeft;
-            const above = nodeRect.top - containerRect.top - 30;
             let top = Math.max(toolbarHeight + 8, Math.min(above, containerRect.height - 8));
-            // Node-specific panels live inside the canvas container, while the
-            // docked Agent is a sibling overlay. Treat both as occluders so a
-            // toolbar never becomes half-unusable beneath the Agent surface.
-            const occludingPanels = [...Array.from(container.querySelectorAll<HTMLElement>("[data-canvas-node-panel]")), ...Array.from(document.querySelectorAll<HTMLElement>(".canvas-agent-panel"))];
-            for (const panel of occludingPanels) {
-                const panelRect = panel.getBoundingClientRect();
-                const panelLeft = panelRect.left - containerRect.left;
-                const panelRight = panelRect.right - containerRect.left;
-                const panelTop = panelRect.top - containerRect.top;
-                const panelBottom = panelRect.bottom - containerRect.top;
-                if (left + halfToolbar <= panelLeft || left - halfToolbar >= panelRight || top <= panelTop || top - toolbarHeight >= panelBottom) continue;
-                if (panelLeft >= toolbarWidth + 18) left = panelLeft - halfToolbar - 8;
-                else if (containerRect.width - panelRight >= toolbarWidth + 18) left = panelRight + halfToolbar + 8;
-                else if (panelTop >= toolbarHeight + 16) top = panelTop - 8;
-                else if (containerRect.height - panelBottom >= toolbarHeight + 16) top = panelBottom + toolbarHeight + 8;
+            for (const panel of occludingRects) {
+                if (left + halfToolbar <= panel.left || left - halfToolbar >= panel.right || top <= panel.top || top - toolbarHeight >= panel.bottom) continue;
+                if (panel.left >= toolbarWidth + 18) left = panel.left - halfToolbar - 8;
+                else if (containerRect.width - panel.right >= toolbarWidth + 18) left = panel.right + halfToolbar + 8;
+                else if (panel.top >= toolbarHeight + 16) top = panel.top - 8;
+                else if (containerRect.height - panel.bottom >= toolbarHeight + 16) top = panel.bottom + toolbarHeight + 8;
             }
             if (toolbarRef.current) {
                 toolbarRef.current.style.transform = `translate3d(${left}px, ${top}px, 0)`;
@@ -176,18 +199,22 @@ export function CanvasNodeToolbar({
             }
             setAnchor((current) => (current?.left === left && current.top === top ? current : { left, top }));
         };
-        const scheduleUpdate = () => {
+        const scheduleUpdate = (nextViewport?: ViewportTransform) => {
+            if (nextViewport) pendingViewport = nextViewport;
             if (queued || disposed) return;
             queued = true;
             queueMicrotask(() => {
                 queued = false;
-                if (!disposed) update();
+                const next = pendingViewport;
+                pendingViewport = null;
+                if (!disposed) update(next ?? undefined);
             });
         };
         const measure = () => {
             containerRect = container.getBoundingClientRect();
             toolbarWidth = toolbarRef.current?.offsetWidth || 0;
             toolbarHeight = toolbarRef.current?.offsetHeight || 40;
+            refreshOccludingRects();
             setContainerWidth(containerRect.width);
             scheduleUpdate();
         };
@@ -196,7 +223,7 @@ export function CanvasNodeToolbar({
         resizeObserver.observe(element);
         resizeObserver.observe(container);
         if (toolbarRef.current) resizeObserver.observe(toolbarRef.current);
-        const unsubscribeViewport = subscribeCanvasGraphicsViewportPreview(container, scheduleUpdate);
+        const unsubscribeViewport = subscribeCanvasGraphicsViewportPreview(container, (next) => scheduleUpdate(next));
         window.addEventListener("resize", measure);
         return () => {
             disposed = true;

@@ -103,10 +103,11 @@ export function Minimap({ nodes, viewport, viewportSize, canvasContainerRef, onV
         const vy = -nextViewport.y / nextViewport.k;
         const p1 = toMinimap(vx, vy);
         const p2 = toMinimap(vx + viewportSize.width / nextViewport.k, vy + viewportSize.height / nextViewport.k);
-        element.style.left = `${p1.x}px`;
-        element.style.top = `${p1.y}px`;
-        element.style.width = `${Math.max(p2.x - p1.x, 4)}px`;
-        element.style.height = `${Math.max(p2.y - p1.y, 4)}px`;
+        const nextWidth = `${Math.max(p2.x - p1.x, 4)}px`;
+        const nextHeight = `${Math.max(p2.y - p1.y, 4)}px`;
+        element.style.transform = `translate3d(${p1.x}px, ${p1.y}px, 0)`;
+        if (element.style.width !== nextWidth) element.style.width = nextWidth;
+        if (element.style.height !== nextHeight) element.style.height = nextHeight;
     }, [toMinimap, viewportSize.height, viewportSize.width]);
 
     useEffect(() => updateViewportRect(viewport), [updateViewportRect, viewport]);
@@ -206,7 +207,7 @@ export function Minimap({ nodes, viewport, viewportSize, canvasContainerRef, onV
                         </div>
                     );
                 })}
-                <div ref={viewportRectRef} className="pointer-events-none absolute rounded-[var(--r-xs)]" style={{ left: viewportRect.x, top: viewportRect.y, width: viewportRect.w, height: viewportRect.h, background: `${theme.node.activeStroke}12`, boxShadow: `inset 0 0 0 1px ${theme.node.activeStroke}66` }} />
+                <div ref={viewportRectRef} className="pointer-events-none absolute rounded-[var(--r-xs)]" style={{ left: 0, top: 0, transform: `translate3d(${viewportRect.x}px, ${viewportRect.y}px, 0)`, width: viewportRect.w, height: viewportRect.h, background: `${theme.node.activeStroke}12`, boxShadow: `inset 0 0 0 1px ${theme.node.activeStroke}66` }} />
             </div>
         </div>
     );

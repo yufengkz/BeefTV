@@ -18,8 +18,11 @@ export function canvasImagePreviewSize(
         if (mimeType && /^image\/gif$/i.test(mimeType)) return undefined;
         return 512;
     }
-    if (!/^image\/(jpeg|png)$/i.test(mimeType) || !naturalWidth || !naturalHeight) return undefined;
-    const required = Math.max(width, height) * scale * Math.max(1, dpr) * 2;
+    if (!/^image\/(jpeg|png|webp)$/i.test(mimeType) || !naturalWidth || !naturalHeight) return undefined;
+    // Cap effective DPR at 2 and keep 1.25x supersampling headroom (instead of 2x)
+    // so Retina macOS displays stay crisp without loading 4x-16x decoded texture VRAM.
+    const effectiveDpr = Math.min(2, Math.max(1, dpr));
+    const required = Math.max(width, height) * scale * effectiveDpr * 1.25;
     const tier = ([128, 512, 1024, 2048] as const).find((size) => size >= required);
     return tier && tier < Math.max(naturalWidth, naturalHeight) ? tier : undefined;
 }

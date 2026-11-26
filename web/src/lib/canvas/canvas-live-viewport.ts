@@ -41,10 +41,60 @@ export type CanvasNodeSelectionPreview = {
 
 const nodeDragPreviewDomStates = new WeakMap<HTMLDivElement, NodeDragPreviewDomState>();
 const nodeSelectionPreviewDomStates = new WeakMap<HTMLDivElement, NodeSelectionPreviewDomState>();
-const liveViewportElements = new WeakMap<HTMLDivElement, { worldLayer: HTMLElement | null }>();
+const liveViewportElements = new WeakMap<HTMLDivElement, { worldLayer: HTMLElement | null; editorShell: HTMLElement | null }>();
 const scopedScaleStates = new WeakMap<HTMLDivElement, { elements: HTMLElement[]; pinnedElements: HTMLElement[]; dirty: boolean; lastScale: number; lastLayoutScale: number }>();
 const LIVE_SCALE_SELECTOR = "[data-canvas-live-scale], [data-canvas-selection-preview]";
 const PINNED_LIVE_SCALE_SELECTOR = '[data-node-lod-pinned="true"] [data-canvas-live-scale], [data-node-lod-pinned="true"][data-canvas-live-scale], [data-canvas-selection-preview]';
+
+function resolveLiveViewportElements(container: HTMLDivElement) {
+    let elements = liveViewportElements.get(container);
+    if (!elements) {
+        elements = {
+            worldLayer: container.querySelector<HTMLElement>("[data-canvas-world-layer]"),
+            editorShell: typeof container.closest === "function" ? container.closest<HTMLElement>(".canvas-editor-shell") : null,
+        };
+        liveViewportElements.set(container, elements);
+    } else if (!elements.editorShell && typeof container.closest === "function") {
+        elements.editorShell = container.closest<HTMLElement>(".canvas-editor-shell");
+    }
+    return elements;
+}
+
+/**
+ * Mirrors viewport interaction flags onto `.canvas-editor-shell` so sibling
+ * floating toolbars, docks, and panels (which sit outside `[data-canvas-viewport]`)
+ * disable expensive WebKit/CoreAnimation `backdrop-filter` readbacks while panning or zooming.
+ */
+export function setCanvasViewportInteractionFlags(container: HTMLDivElement | null, interacting: boolean, zooming = false) {
+    if (!container) return;
+    const shell = resolveLiveViewportElements(container).editorShell;
+    if (interacting) {
+        if (container.dataset.canvasViewportInteracting !== "true") container.dataset.canvasViewportInteracting = "true";
+        if (shell && shell.dataset.canvasViewportInteracting !== "true") shell.dataset.canvasViewportInteracting = "true";
+    } else {
+        delete container.dataset.canvasViewportInteracting;
+        if (shell) delete shell.dataset.canvasViewportInteracting;
+    }
+    if (interacting && zooming) {
+        if (container.dataset.canvasViewportZooming !== "true") container.dataset.canvasViewportZooming = "true";
+        if (shell && shell.dataset.canvasViewportZooming !== "true") shell.dataset.canvasViewportZooming = "true";
+    } else if (!interacting) {
+        delete container.dataset.canvasViewportZooming;
+        if (shell) delete shell.dataset.canvasViewportZooming;
+    }
+}
+
+export function setCanvasNodeDraggingFlag(container: HTMLDivElement | null, dragging: boolean) {
+    if (!container) return;
+    const shell = resolveLiveViewportElements(container).editorShell;
+    if (dragging) {
+        if (container.dataset.canvasNodeDragging !== "true") container.dataset.canvasNodeDragging = "true";
+        if (shell && shell.dataset.canvasNodeDragging !== "true") shell.dataset.canvasNodeDragging = "true";
+    } else {
+        delete container.dataset.canvasNodeDragging;
+        if (shell) delete shell.dataset.canvasNodeDragging;
+    }
+}
 
 function applyScopedElementScale(element: Element, scaleStr: string, inverseStr: string, updateLayoutScale = true) {
     const style = (element as HTMLElement).style;
@@ -111,14 +161,7 @@ function syncScopedCanvasScale(container: HTMLDivElement, scale: number) {
 export function applyCanvasLiveViewport(container: HTMLDivElement | null, viewport: ViewportTransform, notify = true) {
     if (!container) return;
     const committedScale = Number(container.style.getPropertyValue("--canvas-committed-scale")) || viewport.k;
-    let elements = liveViewportElements.get(container);
-    if (!elements) {
-        elements = {
-            worldLayer: container.querySelector<HTMLElement>("[data-canvas-world-layer]"),
-        };
-        liveViewportElements.set(container, elements);
-    }
-    const worldLayer = elements.worldLayer;
+    const worldLayer = resolveLiveViewportElements(container).worldLayer;
     if (worldLayer) {
         // 平移期间直接更新合成层，避免修改容器继承变量导致所有节点重新计算样式。
         if (worldLayer.style.transformOrigin !== "0px 0px") worldLayer.style.transformOrigin = "0px 0px";
@@ -166,8 +209,7 @@ export function subscribeCanvasViewportPreview(container: HTMLDivElement, listen
  */
 export function applyCanvasNodeDragPreview(container: HTMLDivElement | null, preview: CanvasNodeDragPreview | null) {
     if (!container) return;
-    if (preview) container.dataset.canvasNodeDragging = "true";
-    else delete container.dataset.canvasNodeDragging;
+    setCanvasNodeDraggingFlag(container, Boolean(preview));
 
     let state = nodeDragPreviewDomStates.get(container);
     if (!state) {
@@ -183,7 +225,11 @@ export function applyCanvasNodeDragPreview(container: HTMLDivElement | null, pre
         state.compactTransform = undefined;
     }
     for (const nodeId of state.previousIds) {
-        state.elementsById.get(nodeId)?.style.removeProperty("translate");
+        const el = state.elementsById.get(nodeId);
+        if (el) {
+            el.style.removeProperty("translate");
+            delete el.dataset.canvasNodeDragged;
+        }
     }
     state.selectionBounds?.style.removeProperty("translate");
     state.selectionBounds?.style.removeProperty("visibility");
@@ -202,6 +248,7 @@ export function applyCanvasNodeDragPreview(container: HTMLDivElement | null, pre
         for (const nodeId of preview.nodeIds) {
             const element = state.elementsById.get(nodeId);
             if (!element || !element.isConnected) continue;
+            element.dataset.canvasNodeDragged = "true";
             if (preview.compact?.nodeId === nodeId) {
                 state.compactTransform = { element, transform: element.style.transform, origin: element.style.transformOrigin };
                 element.style.transformOrigin = "left top";

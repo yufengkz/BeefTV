@@ -263,7 +263,10 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
                 event.preventDefault();
                 onToggleCollapsed(data.id);
             }}
-            onMouseEnter={() => onHoverStart?.(data.id)}
+            onMouseEnter={(event) => {
+                if (event.currentTarget.closest('[data-canvas-viewport-interacting="true"], [data-canvas-node-dragging="true"]')) return;
+                onHoverStart?.(data.id);
+            }}
             onMouseLeave={() => onHoverEnd?.(data.id)}
         >
             {workflow && header}

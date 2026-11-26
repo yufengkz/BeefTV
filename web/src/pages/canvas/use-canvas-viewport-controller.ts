@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, type Dispatch, type Mo
 
 import { isNodeHiddenByCollapsedFrame } from "@/lib/canvas/canvas-frame";
 import { isHiddenBatchChild } from "@/lib/canvas/canvas-project-domain";
-import { applyCanvasLiveViewport } from "@/lib/canvas/canvas-live-viewport";
+import { applyCanvasLiveViewport, setCanvasViewportInteractionFlags } from "@/lib/canvas/canvas-live-viewport";
 import { canOpenCanvasNodePromptPanel, isCanvasMediaResultNode } from "@/lib/canvas/canvas-node-semantics";
 import { getCanvasNodesBounds, viewportAtScale, viewportForBounds, type CanvasViewportSize } from "@/lib/canvas/canvas-viewport";
 import { sameCanvasViewport } from "@/lib/canvas/canvas-leafer-viewport";
@@ -61,9 +61,7 @@ export function useCanvasViewportController({
     const previewViewport = useCallback((next: ViewportTransform) => {
         const scaleChanged = Math.abs(next.k - viewportRef.current.k) > 1e-6;
         viewportRef.current = next;
-        const container = containerRef.current;
-        if (container && container.dataset.canvasViewportInteracting !== "true") container.dataset.canvasViewportInteracting = "true";
-        if (container && scaleChanged && container.dataset.canvasViewportZooming !== "true") container.dataset.canvasViewportZooming = "true";
+        setCanvasViewportInteractionFlags(containerRef.current, true, scaleChanged);
         applyCanvasLiveViewport(containerRef.current, next);
     }, [containerRef, viewportRef]);
 
@@ -74,8 +72,7 @@ export function useCanvasViewportController({
         }
         lastVirtualizationRefreshAtRef.current = performance.now();
         gestureRefreshCountRef.current = 0;
-        delete containerRef.current?.dataset.canvasViewportInteracting;
-        delete containerRef.current?.dataset.canvasViewportZooming;
+        setCanvasViewportInteractionFlags(containerRef.current, false);
         const current = committedViewportStateRef.current;
         if (Math.abs(current.x - next.x) < 1e-6 && Math.abs(current.y - next.y) < 1e-6 && Math.abs(current.k - next.k) < 1e-6) {
             viewportRef.current = current;
@@ -93,8 +90,7 @@ export function useCanvasViewportController({
 
     useEffect(() => () => {
         if (commitTimerRef.current) clearTimeout(commitTimerRef.current);
-        delete containerRef.current?.dataset.canvasViewportInteracting;
-        delete containerRef.current?.dataset.canvasViewportZooming;
+        setCanvasViewportInteractionFlags(containerRef.current, false);
     }, [containerRef]);
 
     const { cancelViewportTransition, transitionViewportTo } = useCanvasViewportTransition(viewportRef, previewViewport, commitViewport);
@@ -204,13 +200,14 @@ export function useCanvasViewportController({
         if (!enteringLod && now - lastVirtualizationRefreshAtRef.current < CANVAS_VIRTUALIZATION_REFRESH_INTERVAL_MS) return;
         const renderedPaddingPx = canvasGestureRenderPadding(gestureRefreshCountRef.current);
         if (!enteringLod && !shouldRefreshCanvasVirtualization(renderedViewportRef.current, next, lastVirtualizationRefreshAtRef.current, now, size, renderedPaddingPx)) return;
+        const zoomingOut = next.k < renderedViewportRef.current.k;
         renderedViewportRef.current = next;
         lastVirtualizationRefreshAtRef.current = now;
-        if (scaleChanged) gestureRefreshCountRef.current = 0;
+        if (scaleChanged && !zoomingOut) gestureRefreshCountRef.current = 0;
         else gestureRefreshCountRef.current += 1;
         const culledWindow: CanvasVirtualizationViewport = {
             ...next,
-            renderPaddingPx: scaleChanged ? 0 : canvasGestureRenderPadding(gestureRefreshCountRef.current),
+            renderPaddingPx: scaleChanged && !zoomingOut ? 0 : canvasGestureRenderPadding(gestureRefreshCountRef.current),
         };
         // Keep the DOM's raster scale stable for the whole gesture. Rebasing
         // it mid-zoom rerenders media cards and rebuilds their paint surfaces.

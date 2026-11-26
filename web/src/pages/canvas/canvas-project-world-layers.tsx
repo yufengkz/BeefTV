@@ -192,13 +192,24 @@ export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(p
         ...props.visibleNodes.filter(isFrameNode),
         ...sortCanvasNodesByStackOrder(props.visibleNodes.filter((node) => !isFrameNode(node)), props.nodeStackOrder),
     ], [props.nodeStackOrder, props.visibleNodes]);
-    const batchPreviews = useMemo(() => new Map(props.visibleNodes.filter((node) => node.metadata?.isBatchRoot).map((node) => [
-        node.id,
-        (node.metadata?.batchChildIds || []).filter((id) => id !== node.metadata?.primaryImageId)
-            .map((id) => props.nodeById.get(id))
-            .filter((child): child is CanvasNodeData => Boolean(child && child.metadata?.batchRootId === node.id))
-            .slice(0, 5),
-    ])), [props.visibleNodes, props.nodeById]);
+    const batchPreviewsRef = useRef(new Map<string, CanvasNodeData[]>());
+    const batchPreviews = useMemo(() => {
+        const previous = batchPreviewsRef.current;
+        const next = new Map<string, CanvasNodeData[]>();
+        for (const node of props.visibleNodes) {
+            if (!node.metadata?.isBatchRoot) continue;
+            const list = (node.metadata.batchChildIds || [])
+                .filter((id) => id !== node.metadata?.primaryImageId)
+                .map((id) => props.nodeById.get(id))
+                .filter((child): child is CanvasNodeData => Boolean(child && child.metadata?.batchRootId === node.id))
+                .slice(0, 5);
+            const prev = previous.get(node.id);
+            const stable = prev && prev.length === list.length && list.every((child, index) => child === prev[index]) ? prev : list;
+            next.set(node.id, stable);
+        }
+        batchPreviewsRef.current = next;
+        return next;
+    }, [props.visibleNodes, props.nodeById]);
     const framePreviewNodes = (node: CanvasNodeData) => {
         const assetFolderId = node.metadata?.folder?.assetFolderId;
         if (assetFolderId) return props.linkedFolderPreviewNodesById.get(assetFolderId) || EMPTY_CANVAS_NODES;
