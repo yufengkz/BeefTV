@@ -245,7 +245,11 @@ export const useCanvasStore = create<CanvasStore>()(
                 const current = state.projects.find((project) => project.id === id);
                 if (!current) return state;
                 const next = { ...current, ...patch };
-                const contentChanged = !sameCanvasContent(current, next);
+                // 视口保存（松手 2s 后）的 patch 只带 viewport：此时文档字段全是同一引用，
+                // 整画布 canonicalize 没有意义。这与 sameCanvasContent 的结论严格等价
+                // （它本就排除 viewport/updatedAt/revision），但省掉一次全量序列化。
+                const viewportOnly = Object.keys(patch).every((key) => key === "viewport");
+                const contentChanged = viewportOnly ? false : !sameCanvasContent(current, next);
                 if (!contentChanged && samePersistenceValue(current.viewport, next.viewport)) return state;
                 if (patch.connections && current.connections.length !== patch.connections.length) traceCanvasGraph("store.updateProject", { previous: current, next });
                 if (contentChanged) next.updatedAt = new Date().toISOString();

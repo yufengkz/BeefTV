@@ -51,12 +51,45 @@ export function normalizeCanvasProjectGraph(project: CanvasProject): CanvasProje
         : project;
 }
 
+/**
+ * 节点内容比较：引用未变的节点直接跳过，只有引用变化的节点才 strip + canonicalize。
+ *
+ * 原实现每次都对整份 nodes 数组 strip 后再整体 canonicalize；拖动一个节点就等于把
+ * 画布上其余几百个节点全部重新序列化一遍。跳过未变节点后，单节点编辑只付一次的代价。
+ * 引用相同必然内容相同，因此快路径不会误判「未变化」。
+ */
+function sameCanvasNodesValue(left: readonly unknown[] | undefined, right: readonly unknown[] | undefined) {
+    if (left === right) return true;
+    if (!Array.isArray(left) || !Array.isArray(right)) return canonicalize(left) === canonicalize(right);
+    if (left.length !== right.length) return false;
+    for (let index = 0; index < left.length; index++) {
+        if (left[index] === right[index]) continue;
+        const a = stripCanvasNodeBookkeeping(left[index]);
+        const b = stripCanvasNodeBookkeeping(right[index]);
+        if (a === b) continue;
+        if (canonicalize(a) !== canonicalize(b)) return false;
+    }
+    return true;
+}
+
+/** 比较非节点字段：引用全等的数组直接判等，其余回退 canonicalize。 */
+function sameCanvasFieldValue(left: unknown, right: unknown) {
+    if (left === right) return true;
+    if (Array.isArray(left) && Array.isArray(right)) {
+        if (left.length !== right.length) return false;
+        if (left.every((item, index) => item === right[index])) return true;
+    }
+    return canonicalize(left) === canonicalize(right);
+}
+
 export function sameCanvasContent(left: CanvasProject | undefined, right: CanvasProject | undefined) {
     if (left === right) return true;
     if (!left || !right) return false;
     const a = canvasContentSnapshot(left) as Record<string, unknown>;
     const b = canvasContentSnapshot(right) as Record<string, unknown>;
-    return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((key) => a[key] === b[key] || canonicalize(a[key]) === canonicalize(b[key]));
+    return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((key) =>
+        key === "nodes" ? sameCanvasNodesValue(left.nodes, right.nodes) : sameCanvasFieldValue(a[key], b[key]),
+    );
 }
 
 export async function canvasContentHash(project: CanvasProject) {
@@ -114,7 +147,11 @@ export function sameCanvasDocument(left: CanvasProject | undefined, right: Canva
             if (isEmptyDefaultValue(present)) continue;
             return false;
         }
-        if (a[key] !== b[key] && canonicalize(a[key]) !== canonicalize(b[key])) return false;
+        if (key === "nodes") {
+            if (!sameCanvasNodesValue(left.nodes, right.nodes)) return false;
+            continue;
+        }
+        if (!sameCanvasFieldValue(a[key], b[key])) return false;
     }
     return true;
 }

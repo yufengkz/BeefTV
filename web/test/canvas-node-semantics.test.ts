@@ -51,11 +51,12 @@ describe("canvas media node semantics", () => {
         }
     });
 
-    test("uploaded, library, and derived results do not acquire generation controls", () => {
+    test("uploaded and derived results open the prompt panel but acquire no generation controls", () => {
         const imported = mediaNode(CanvasNodeType.Image, { nodeRole: "result", resultOrigin: "upload", content: "image", prompt: "filename" });
         const derived = mediaNode(CanvasNodeType.Video, { nodeRole: "result", resultOrigin: "derived", content: "video", prompt: "source prompt", videoTrimSourceNodeId: "source" });
-        expect(canOpenCanvasNodePromptPanel(imported)).toBe(false);
-        expect(canOpenCanvasNodePromptPanel(derived)).toBe(false);
+        // 面板对所有媒体节点开放（能看/能改提示词），但是否可重画仍由 generationMode 决定。
+        expect(canOpenCanvasNodePromptPanel(imported)).toBe(true);
+        expect(canOpenCanvasNodePromptPanel(derived)).toBe(true);
         expect(getNodeGenerationMode(imported)).toBeNull();
         expect(getNodeGenerationMode(derived)).toBeNull();
     });

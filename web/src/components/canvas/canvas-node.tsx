@@ -444,14 +444,16 @@ export const CanvasNode = React.memo(function CanvasNode({
                     }
                     if (data.type === CanvasNodeType.Image) {
                         if ((event.target as Element).closest("button, a, input, textarea, select, [contenteditable='true']")) return;
-                        if (canEditTitle) {
-                            event.stopPropagation();
-                            setIsEditingTitle(true);
-                            return;
-                        }
+                        // 已生成的图片优先打开查看器（右侧「完整提示词」面板就在这里）；
+                        // 改名有标题上独立的编辑入口，不能让它把查看器挡在前面。
                         if (hasImageContent || hasImageHistory) {
                             event.stopPropagation();
                             onViewImage?.(data);
+                            return;
+                        }
+                        if (canEditTitle) {
+                            event.stopPropagation();
+                            setIsEditingTitle(true);
                             return;
                         }
                     }

@@ -84,7 +84,10 @@ function isDerivedMediaResult(node: CanvasNodeData): boolean {
 /** Reads explicit provenance first and conservatively recovers legacy results. */
 export function canvasMediaNodeOrigin(node: CanvasNodeData | null | undefined): CanvasMediaResultOrigin | null {
     if (!node || (canvasMediaNodeRole(node) !== "result" && !hasMediaResource(node))) return null;
-    if (node.metadata?.resultOrigin) return node.metadata.resultOrigin;
+    // 旧数据里存的是 "uploaded"（枚举定义是 "upload"），先归一化，避免来源识别与标签错位。
+    const rawOrigin = node.metadata?.resultOrigin as string | undefined;
+    if (rawOrigin === "uploaded") return "upload";
+    if (rawOrigin) return rawOrigin as CanvasMediaResultOrigin;
     if (isDerivedMediaResult(node)) return "derived";
     if (node.metadata?.importSource) return "imported";
     if (
@@ -120,10 +123,23 @@ export function canvasMediaNodeSemanticLabel(node: CanvasNodeData | null | undef
 export function canOpenCanvasNodePromptPanel(node: CanvasNodeData | null | undefined): boolean {
     if (!node || node.metadata?.reusableWorkflow || node.metadata?.workflowSlot) return false;
     if (isCanvasMediaNode(node)) {
-        return canvasMediaNodeRole(node) === "generator" || canvasMediaNodeOrigin(node) === "generated";
+        // 图片/视频卡片一律可打开提示词面板：上传的、素材库的、派生的同样需要看/改提示词重画。
+        // 只认「来源是 AI 生成」会让同一列资产节点一半能改一半不能改，差别只在它当初怎么进画布的。
+        return true;
     }
     // Generation is opt-in; viewers and containers never inherit a composer.
     return node.type === CanvasNodeType.Config || node.type === CanvasNodeType.Text || node.type === CanvasNodeType.Skill || node.type === CanvasNodeType.Upscale;
+}
+
+/**
+ * 该媒体节点能否作为生成目标重画。
+ * 与「能否打开提示词面板」分开：面板对所有媒体节点开放（看/改提示词），
+ * 但上传的原图、素材库图、裁剪派生物不该被误当成生成目标覆盖掉。
+ */
+export function canRegenerateCanvasMediaNode(node: CanvasNodeData | null | undefined): boolean {
+    if (!node || node.metadata?.reusableWorkflow || node.metadata?.workflowSlot) return false;
+    if (!isCanvasMediaNode(node)) return false;
+    return canvasMediaNodeRole(node) === "generator" || canvasMediaNodeOrigin(node) === "generated";
 }
 
 /** Adds durable semantics to legacy media nodes without mutating the loaded snapshot. */

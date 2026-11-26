@@ -7,6 +7,9 @@ export function shouldEnableCanvasActiveTaskQuery(enabled: boolean, projectId: s
     return enabled && Boolean(projectId);
 }
 
+/** 一个生成任务会连续 publish 多条 stage 更新，事件合并成窗口内最多一次全量 refetch。 */
+const CANVAS_ACTIVE_TASK_EVENT_DEBOUNCE_MS = 500;
+
 export function useCanvasActiveTasks(projectId: string, enabled: boolean) {
     const query = useQuery<GenerationTask[]>({
         queryKey: ["canvas-active-tasks", projectId],
@@ -20,14 +23,22 @@ export function useCanvasActiveTasks(projectId: string, enabled: boolean) {
     });
 
     useEffect(() => {
+        let timer: number | null = null;
         const handleTaskChanged = (event: Event) => {
             const task = (event as CustomEvent<{ task?: GenerationTask }>).detail?.task;
-            if (task?.projectId === projectId) void query.refetch();
+            if (task?.projectId !== projectId) return;
+            // 合并密集事件：窗口内只排一次全量 refetch，2s 轮询仍负责进行中的任务。
+            if (timer !== null) return;
+            timer = window.setTimeout(() => {
+                timer = null;
+                void query.refetch();
+            }, CANVAS_ACTIVE_TASK_EVENT_DEBOUNCE_MS);
         };
         window.addEventListener("canvas:task-created", handleTaskChanged);
         window.addEventListener("canvas:task-cancelled", handleTaskChanged);
         window.addEventListener("canvas:task-updated", handleTaskChanged);
         return () => {
+            if (timer !== null) window.clearTimeout(timer);
             window.removeEventListener("canvas:task-created", handleTaskChanged);
             window.removeEventListener("canvas:task-cancelled", handleTaskChanged);
             window.removeEventListener("canvas:task-updated", handleTaskChanged);
