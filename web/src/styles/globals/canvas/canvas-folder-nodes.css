@@ -12,13 +12,11 @@
         height: 100%;
         isolation: isolate;
         color: var(--canvas-folder-ink);
-        filter: drop-shadow(0 22px 22px color-mix(in srgb, var(--cn-spatial-shadow) 52%, transparent));
-        transition: filter var(--motion-state) var(--motion-ease-out), transform var(--motion-state) var(--motion-ease-out);
+        transition: transform var(--motion-state) var(--motion-ease-out);
     }
 
     .canvas-folder-preview:hover,
     .canvas-folder-preview.is-drop-target {
-        filter: drop-shadow(0 28px 28px color-mix(in srgb, var(--cn-spatial-shadow) 66%, transparent));
         transform: translateY(-2px);
     }
 
@@ -118,7 +116,6 @@
         border-radius: var(--r-5xl);
         box-shadow: inset 0 0 0 2px var(--canvas-folder-edge);
         clip-path: var(--canvas-folder-front-shape);
-        backdrop-filter: blur(24px) saturate(118%);
         transition: transform var(--motion-state) var(--motion-ease-out);
     }
 
@@ -135,9 +132,9 @@
     .canvas-folder-front-media > img,
     .canvas-folder-front-media > .cached-resource-image-shell > img,
     .canvas-folder-front-media > video {
-        filter: blur(22px) saturate(.72);
-        transform: scale(1.18);
-        transition: filter var(--motion-state) var(--motion-ease-out), transform var(--motion-state) var(--motion-ease-out);
+        filter: blur(8px) saturate(.76);
+        transform: scale(1.14);
+        transition: transform var(--motion-state) var(--motion-ease-out);
     }
 
     .canvas-folder-preview:not(.canvas-folder-preview-compact):hover .canvas-folder-front {
@@ -147,8 +144,7 @@
     .canvas-folder-preview:hover .canvas-folder-front-media > img,
     .canvas-folder-preview:hover .canvas-folder-front-media > .cached-resource-image-shell > img,
     .canvas-folder-preview:hover .canvas-folder-front-media > video {
-        filter: blur(16px) saturate(.86);
-        transform: scale(1.14);
+        transform: scale(1.1);
     }
 
     .canvas-folder-front-tint {
@@ -233,9 +229,8 @@
         height: 50px;
         border: 1px solid var(--canvas-folder-edge);
         border-radius: var(--r-xl);
-        background: color-mix(in srgb, var(--canvas-folder-surface-strong) 78%, transparent);
+        background: color-mix(in srgb, var(--canvas-folder-surface-strong) 88%, transparent);
         color: var(--canvas-folder-ink);
-        backdrop-filter: blur(14px);
     }
 
     .canvas-folder-options > svg { width: 34px; height: 34px; stroke-width: 2.2; }
@@ -249,10 +244,9 @@
         height: 30px;
         border: 1px solid color-mix(in srgb, var(--canvas-folder-edge) 74%, transparent);
         border-radius: var(--r-md);
-        background: color-mix(in srgb, var(--canvas-folder-surface-strong) 72%, transparent);
+        background: color-mix(in srgb, var(--canvas-folder-surface-strong) 86%, transparent);
         color: var(--canvas-folder-ink);
         opacity: 0;
-        backdrop-filter: blur(12px);
     }
 
     .canvas-folder-preview:hover .canvas-folder-style-trigger,
@@ -265,11 +259,10 @@
         right: 26px;
         bottom: 24px;
         border-radius: var(--r-full);
-        background: color-mix(in srgb, var(--canvas-folder-surface-strong) 78%, transparent);
+        background: color-mix(in srgb, var(--canvas-folder-surface-strong) 88%, transparent);
         padding: var(--space-2) var(--space-3);
         color: var(--canvas-folder-ink);
         font-size: var(--fs-caption);
-        backdrop-filter: blur(12px);
     }
 
     .canvas-folder-text-preview {
@@ -302,7 +295,6 @@
     .canvas-folder-preview-glass .canvas-folder-front-tint { background: rgba(249, 250, 252, .56); }
     .canvas-folder-preview-glass .canvas-folder-front {
         box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .74), 0 18px 34px rgba(12, 18, 28, .12);
-        backdrop-filter: blur(28px) saturate(124%);
     }
 
     .dark .canvas-folder-preview-glass {
@@ -370,7 +362,6 @@
     .canvas-folder-preview-stacked .canvas-folder-front-tint { background: rgba(232, 234, 238, .72); }
     .canvas-folder-preview-stacked .canvas-folder-front {
         box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .82), 0 20px 38px rgba(21, 24, 30, .14);
-        backdrop-filter: blur(30px) saturate(112%);
     }
 
     .dark .canvas-folder-preview-stacked {
@@ -430,7 +421,6 @@
     .canvas-folder-preview-midnight .canvas-folder-front,
     .canvas-folder-preview-cinema .canvas-folder-front {
         box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .15), 0 24px 48px rgba(0, 0, 0, .44);
-        backdrop-filter: blur(30px) saturate(118%);
     }
 
     .dark .canvas-folder-preview-midnight .canvas-folder-front-tint { background: rgba(2, 3, 6, .78); }
@@ -440,7 +430,6 @@
     .canvas-folder-preview-stacked .canvas-folder-meta { display: none; }
 
     .canvas-folder-preview-paper { --canvas-folder-surface: color-mix(in srgb, var(--background) 88%, transparent); }
-    .canvas-folder-preview-cinema { filter: drop-shadow(0 28px 32px color-mix(in srgb, var(--cn-spatial-shadow) 72%, transparent)); }
     .canvas-folder-preview-compact .canvas-folder-copy { bottom: 28px; }
     .canvas-folder-preview-compact .canvas-folder-front { transform: translateY(18px); }
     .canvas-folder-preview-compact:hover .canvas-folder-front { transform: translateY(22px); }

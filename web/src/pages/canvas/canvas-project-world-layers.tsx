@@ -119,11 +119,30 @@ export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(p
         const layer = connectionLayerRef.current;
         const container = props.containerRef.current || layer?.closest<HTMLDivElement>("[data-canvas-viewport]");
         if (!container || !layer) return;
-        const groups = new Map<string, SVGGElement>();
-        layer.querySelectorAll<SVGGElement>("g[data-canvas-connection-id]").forEach((group) => {
-            const id = group.dataset.canvasConnectionId;
-            if (id) groups.set(id, group);
-        });
+        type CachedConnectionGroup = {
+            mainPath: SVGPathElement | null;
+            paths: SVGPathElement[];
+            startCircle?: SVGCircleElement;
+            endCircle?: SVGCircleElement;
+            gradient?: SVGLinearGradientElement | null;
+        };
+        const groupCache = new Map<string, CachedConnectionGroup>();
+        const rebuildGroupCache = () => {
+            groupCache.clear();
+            layer.querySelectorAll<SVGGElement>("g[data-canvas-connection-id]").forEach((group) => {
+                const id = group.dataset.canvasConnectionId;
+                if (!id) return;
+                const circles = group.querySelectorAll<SVGCircleElement>("circle");
+                groupCache.set(id, {
+                    mainPath: group.querySelector<SVGPathElement>("path.canvas-connection-line"),
+                    paths: Array.from(group.querySelectorAll<SVGPathElement>("path[d]")),
+                    startCircle: circles[0],
+                    endCircle: circles[1],
+                    gradient: group.querySelector<SVGLinearGradientElement>("linearGradient[gradientUnits]"),
+                });
+            });
+        };
+        rebuildGroupCache();
         const connectionsByNodeId = new Map<string, Set<CanvasDisplayConnection>>();
         for (const display of props.displayConnections) {
             for (const nodeId of [display.from.id, display.to.id]) {
@@ -143,22 +162,29 @@ export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(p
             const affectedConnections = new Set([...previousConnections, ...currentConnections]);
             previousConnections = currentConnections;
             for (const { connection, from, to } of affectedConnections) {
-                const group = groups.get(connection.id);
-                if (!group) continue;
+                const cached = groupCache.get(connection.id);
+                if (!cached) continue;
                 const movedFrom = canvasNodeDragGeometry(from, preview);
                 const movedTo = canvasNodeDragGeometry(to, preview);
                 const { pathD, startX, startY, endX, endY } = canvasConnectionPath(connection, movedFrom, movedTo, props.scriptScrollTopById[from.id] || 0, props.scriptScrollTopById[to.id] || 0);
-                group.querySelectorAll<SVGPathElement>("path[d]").forEach((path) => path.setAttribute("d", pathD));
-                const endpoints = group.querySelectorAll<SVGCircleElement>("circle");
-                endpoints[0]?.setAttribute("cx", String(startX));
-                endpoints[0]?.setAttribute("cy", String(startY));
-                endpoints[1]?.setAttribute("cx", String(endX));
-                endpoints[1]?.setAttribute("cy", String(endY));
-                const gradient = group.querySelector<SVGLinearGradientElement>("linearGradient[gradientUnits]");
-                gradient?.setAttribute("x1", String(startX));
-                gradient?.setAttribute("y1", String(startY));
-                gradient?.setAttribute("x2", String(endX));
-                gradient?.setAttribute("y2", String(endY));
+                // During active drag, secondary strokes/endpoints/gradients are hidden via CSS
+                // visibility:hidden; updating only the single primary stroke cuts per-frame SVG
+                // mutations and WebKit path re-tessellation by ~8x.
+                if (preview && (preview.nodeIds.has(from.id) || preview.nodeIds.has(to.id)) && cached.mainPath) {
+                    cached.mainPath.setAttribute("d", pathD);
+                    continue;
+                }
+                for (const path of cached.paths) path.setAttribute("d", pathD);
+                cached.startCircle?.setAttribute("cx", String(startX));
+                cached.startCircle?.setAttribute("cy", String(startY));
+                cached.endCircle?.setAttribute("cx", String(endX));
+                cached.endCircle?.setAttribute("cy", String(endY));
+                if (cached.gradient) {
+                    cached.gradient.setAttribute("x1", String(startX));
+                    cached.gradient.setAttribute("y1", String(startY));
+                    cached.gradient.setAttribute("x2", String(endX));
+                    cached.gradient.setAttribute("y2", String(endY));
+                }
             }
         };
         // Layout effects may refresh while a pointer is still captured. Reapply
@@ -175,6 +201,7 @@ export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(p
         // Selection mounts extra strokes inside a memoized connection. Keep newly
         // mounted strokes aligned even while the pointer is paused mid-drag.
         const observer = new MutationObserver(() => {
+            rebuildGroupCache();
             const live = connectionDragPreviewRef.current;
             if (live) updatePreview(live.preview);
         });

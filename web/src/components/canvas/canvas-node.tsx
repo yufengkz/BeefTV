@@ -10,9 +10,11 @@ import { useAssetStore } from "@/stores/use-asset-store";
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { canvasConnectionTilt } from "@/lib/canvas/canvas-connection-tilt";
+import { canvasImagePreviewSize } from "@/lib/canvas/canvas-image-preview-blob";
 import { usesCanvasCustomNodeContent } from "@/lib/canvas/canvas-node-content-policy";
 import { mediaNodeMinSizeForRatio } from "@/lib/canvas/canvas-node-size";
 import { storyboardMinNodeHeight } from "@/lib/canvas/canvas-storyboard-layout";
+import { resourceIdFromStorageKey } from "@/services/api/resources";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { CanvasNodeType, type CanvasNodeData, type Position } from "@/types/canvas";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
@@ -28,6 +30,13 @@ import { canvasMediaNodeOrigin, canvasMediaNodeRole } from "@/lib/canvas/canvas-
 
 type ResizeCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 type CanvasTheme = (typeof canvasThemes)[keyof typeof canvasThemes];
+
+function readLiveViewportScale(element: Element | null, fallback: number): number {
+    const viewport = element?.closest<HTMLElement>("[data-canvas-viewport]");
+    if (!viewport) return fallback;
+    const raw = Number.parseFloat(viewport.style.getPropertyValue("--canvas-live-scale"));
+    return Number.isFinite(raw) && raw > 0 ? raw : fallback;
+}
 
 type CanvasNodeProps = {
     data: CanvasNodeData;
@@ -189,6 +198,7 @@ export const CanvasNode = React.memo(function CanvasNode({
         startTop: 0,
         startWidth: 0,
         startHeight: 0,
+        scale: 1,
         keepRatio: false,
         ratio: 1,
     });
@@ -233,8 +243,9 @@ export const CanvasNode = React.memo(function CanvasNode({
         (event: MouseEvent) => {
             if (!resizeRef.current.isResizing) return;
 
-            const dx = (event.clientX - resizeRef.current.startX) / scale;
-            const dy = (event.clientY - resizeRef.current.startY) / scale;
+            const activeScale = resizeRef.current.scale;
+            const dx = (event.clientX - resizeRef.current.startX) / activeScale;
+            const dy = (event.clientY - resizeRef.current.startY) / activeScale;
             const isMediaResize = data.type === CanvasNodeType.Image || data.type === CanvasNodeType.Video;
             const minSize = isMediaResize ? mediaNodeMinSizeForRatio(resizeRef.current.ratio) : getNodeMinSize(data.type);
             const minWidth = minSize.width;
@@ -270,7 +281,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                 y: fromTop ? startBottom - height : resizeRef.current.startTop,
             });
         },
-        [data.id, data.type, onResize, scale, scriptMinHeight],
+        [data.id, data.type, onResize, scriptMinHeight],
     );
 
     const handleResizeUp = useCallback(() => {
@@ -291,12 +302,16 @@ export const CanvasNode = React.memo(function CanvasNode({
             startTop: data.position.y,
             startWidth: data.width,
             startHeight: data.height,
+            scale: readLiveViewportScale(event.currentTarget, scale),
             keepRatio: shouldKeepAspectRatio(data),
             ratio: (data.metadata?.naturalWidth || data.width) / (data.metadata?.naturalHeight || data.height || 1),
         };
         window.addEventListener("mousemove", handleResizeMove);
         window.addEventListener("mouseup", handleResizeUp);
     };
+
+    const handleStopEditing = useCallback(() => setIsEditingContent(false), []);
+    const handleToggleBatch = useCallback(() => onToggleBatch?.(data.id), [data.id, onToggleBatch]);
 
     useEffect(() => {
         return () => {
@@ -510,12 +525,12 @@ export const CanvasNode = React.memo(function CanvasNode({
                         readOnly={readOnly}
                         mentionReferences={mentionReferences}
                         onContentChange={onContentChange}
-                        onStopEditing={() => setIsEditingContent(false)}
+                        onStopEditing={handleStopEditing}
                         onRetry={onRetry}
                         onReloadResource={onReloadResource}
                         onOpenTaskDetails={onOpenTaskDetails}
                         onCancelTask={onCancelTask}
-                        onToggleBatch={() => onToggleBatch?.(data.id)}
+                        onToggleBatch={handleToggleBatch}
                         reduceMediaEffects={reduceMediaEffects}
                         mediaActive={mediaActive}
                         scale={scale}
@@ -568,7 +583,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                     >
                         <button
                             type="button"
-                            className="canvas-node-inline-action inline-flex h-9 items-center gap-2 px-3 text-xs font-medium backdrop-blur-xl transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+                            className="canvas-node-inline-action inline-flex h-9 items-center gap-2 px-3 text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
                             style={{ outlineColor: theme.accent.primary }}
                             tabIndex={isSelected ? 0 : -1}
                             onClick={(event) => { event.stopPropagation(); onOpenTextEditor?.(data); }}
@@ -585,7 +600,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                         type="button"
                         // 版本徽标必须能在节点参数面板打开时继续点击；它是版本对比的稳定入口，
                         // 不能被 resize handle 或面板的 textarea 覆盖。
-                        className="absolute left-3 top-3 z-[var(--node-z-overlay)] grid size-7 place-items-center rounded-[var(--r-full)] border p-0.5 text-[var(--node-badge-fs)] font-semibold leading-none backdrop-blur-md transition-[transform,background,border-color,box-shadow] hover:-translate-y-px focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 motion-reduce:hover:translate-y-0"
+                        className="absolute left-3 top-3 z-[var(--node-z-overlay)] grid size-7 place-items-center rounded-[var(--r-full)] border p-0.5 text-[var(--node-badge-fs)] font-semibold leading-none transition-[transform,background,border-color,box-shadow] hover:-translate-y-px focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 motion-reduce:hover:translate-y-0"
                         style={{
                             background: data.metadata.versionPrimary ? theme.accent.primarySoft : theme.toolbar.panel,
                             borderColor: data.metadata.versionPrimary ? theme.accent.primary : theme.toolbar.border,
@@ -623,7 +638,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                         onMouseDown={(event) => event.stopPropagation()}
                         onPointerDown={(event) => event.stopPropagation()}
                     >
-                        <div className="flex items-center gap-0.5 rounded-[var(--r-md)] border px-1 py-1 backdrop-blur-xl" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }}>
+                        <div className="flex items-center gap-0.5 rounded-[var(--r-md)] border px-1 py-1" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }}>
                             {hasImageContent ? <BatchChildActionButton theme={theme} label="下载图片" icon={<Download className="size-3.5" />} onClick={() => downloadNode?.(data)} /> : null}
                             {hasImageContent ? <BatchChildActionButton theme={theme} label="创建副本" icon={<Copy className="size-3.5" />} onClick={() => duplicateNode?.(data)} /> : null}
                             {hasImageContent ? (
@@ -657,12 +672,33 @@ export const CanvasNode = React.memo(function CanvasNode({
     );
 }, areCanvasNodePropsEqual);
 
+function isCanvasNodeScaleEquivalent(previous: CanvasNodeProps, next: CanvasNodeProps): boolean {
+    if (Math.abs(previous.scale - next.scale) < 1e-6) return true;
+    // Selected or active-editor nodes keep exact scale for toolbars/annotations.
+    if (next.isSelected || next.annotationActive || next.maskEditActive) return false;
+    // Below 0.4x, ConnectionSideRail grows beyond its 20px minimum size.
+    if (previous.scale < 0.4 || next.scale < 0.4) return false;
+    if (next.data.type === CanvasNodeType.Image) {
+        const { width, height, metadata } = next.data;
+        if (resourceIdFromStorageKey(metadata?.storageKey)) {
+            const dpr = typeof window === "undefined" ? 1 : window.devicePixelRatio || 1;
+            const prevTier = canvasImagePreviewSize(width, height, previous.scale, dpr, metadata?.naturalWidth || 0, metadata?.naturalHeight || 0, metadata?.mimeType || "");
+            const nextTier = canvasImagePreviewSize(width, height, next.scale, dpr, metadata?.naturalWidth || 0, metadata?.naturalHeight || 0, metadata?.mimeType || "");
+            if (prevTier !== nextTier) return false;
+        }
+        const prevCompact = width * previous.scale < 140 || height * previous.scale < 80;
+        const nextCompact = width * next.scale < 140 || height * next.scale < 80;
+        if (prevCompact !== nextCompact) return false;
+    }
+    return true;
+}
+
 function areCanvasNodePropsEqual(previous: CanvasNodeProps, next: CanvasNodeProps) {
     return (
         previous.data === next.data &&
         previous.dragOffset?.x === next.dragOffset?.x &&
         previous.dragOffset?.y === next.dragOffset?.y &&
-        Math.abs(previous.scale - next.scale) < 1e-6 &&
+        isCanvasNodeScaleEquivalent(previous, next) &&
         previous.isSelected === next.isSelected &&
         previous.mediaActive === next.mediaActive &&
         previous.isRelated === next.isRelated &&
@@ -719,12 +755,12 @@ function areCanvasNodePropsEqual(previous: CanvasNodeProps, next: CanvasNodeProp
 }
 
 function NodeLockBadge({ theme }: { theme: CanvasTheme }) {
-    return <span className="pointer-events-none grid size-7 shrink-0 place-items-center rounded-md border backdrop-blur" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.muted }} title="节点已锁定"><Lock className="size-3.5" /></span>;
+    return <span className="pointer-events-none grid size-7 shrink-0 place-items-center rounded-md border" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.muted }} title="节点已锁定"><Lock className="size-3.5" /></span>;
 }
 
 function BatchToggleBadge({ count, expanded, theme, onToggle }: { count: number; expanded: boolean; theme: CanvasTheme; onToggle: () => void }) {
     return (
-        <button type="button" className="canvas-node-tool-button inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[var(--fs-tiny)] font-semibold backdrop-blur-md" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }} aria-expanded={expanded} aria-label={expanded ? "收起图片组" : "展开图片组"} onClick={(event) => { event.stopPropagation(); onToggle(); }} onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
+        <button type="button" className="canvas-node-tool-button inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[var(--fs-tiny)] font-semibold" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }} aria-expanded={expanded} aria-label={expanded ? "收起图片组" : "展开图片组"} onClick={(event) => { event.stopPropagation(); onToggle(); }} onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
             <span className="leading-none" style={{ color: theme.accent.primary }}>{count}</span>
             <ChevronRight className={`size-3 opacity-55 transition-transform ${expanded ? "rotate-90" : ""}`} />
         </button>
@@ -733,7 +769,7 @@ function BatchToggleBadge({ count, expanded, theme, onToggle }: { count: number;
 
 function BatchPrimaryBadge({ visible, selected, theme, onSelect }: { visible: boolean; selected: boolean; theme: CanvasTheme; onSelect: () => void }) {
     return (
-        <button type="button" className={`canvas-node-tool-button inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[var(--fs-tiny)] font-medium backdrop-blur-md transition-opacity ${visible ? "opacity-100" : "pointer-events-none opacity-0"}`} style={{ background: theme.toolbar.panel, borderColor: selected ? theme.accent.primary : theme.toolbar.border, color: selected ? theme.accent.primary : theme.node.text }} aria-label={selected ? "当前主图" : "设置为主图"} aria-pressed={selected} onClick={(event) => { event.stopPropagation(); onSelect(); }} onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
+        <button type="button" className={`canvas-node-tool-button inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[var(--fs-tiny)] font-medium transition-opacity ${visible ? "opacity-100" : "pointer-events-none opacity-0"}`} style={{ background: theme.toolbar.panel, borderColor: selected ? theme.accent.primary : theme.toolbar.border, color: selected ? theme.accent.primary : theme.node.text }} aria-label={selected ? "当前主图" : "设置为主图"} aria-pressed={selected} onClick={(event) => { event.stopPropagation(); onSelect(); }} onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
             <Star className={`size-3 ${selected ? "fill-current" : ""}`} style={{ color: theme.accent.primary }} />
             {selected ? "当前主图" : "主图"}
         </button>
@@ -745,7 +781,7 @@ function BatchChildActionButton({ theme, label, icon, onClick, danger = false }:
         <button
             type="button"
             data-canvas-no-zoom
-            className="canvas-node-inline-action grid size-8 place-items-center rounded-[var(--r-sm)] p-0 backdrop-blur-xl transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+            className="canvas-node-inline-action grid size-8 place-items-center rounded-[var(--r-sm)] p-0 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
             style={{ color: danger ? theme.accent.danger : theme.node.text, outlineColor: theme.accent.primary }}
             title={label}
             aria-label={label}
@@ -775,8 +811,8 @@ function NodeStatusBadge({ status, resultPending }: { status: "loading" | "succe
     if (status === "error") {
         return (
             <div
-                className="pointer-events-none absolute left-2 top-2 z-20 flex items-center gap-1 rounded-full px-2 py-0.5 backdrop-blur-sm"
-                style={{ background: "color-mix(in oklch, var(--status-error) 20%, transparent)", color: "var(--status-error)" }}
+                className="pointer-events-none absolute left-2 top-2 z-20 flex items-center gap-1 rounded-full px-2 py-0.5"
+                style={{ background: "color-mix(in oklch, var(--status-error) 20%, var(--background))", color: "var(--status-error)" }}
                 aria-label={resultPending ? "结果待放入画布" : "生成失败"}
             >
                 <AlertCircle className="size-3" strokeWidth={2} />
@@ -787,8 +823,8 @@ function NodeStatusBadge({ status, resultPending }: { status: "loading" | "succe
     // success：短暂闪现后淡出（由 CSS animation 控制，2s 后消失）
     return (
         <div
-            className="pointer-events-none absolute left-2 top-2 z-20 flex items-center gap-1 rounded-full px-2 py-0.5 backdrop-blur-sm"
-            style={{ background: "color-mix(in oklch, var(--status-success) 20%, transparent)", color: "var(--status-success)", animation: "canvas-status-success-fade 2s ease-out forwards" }}
+            className="pointer-events-none absolute left-2 top-2 z-20 flex items-center gap-1 rounded-full px-2 py-0.5"
+            style={{ background: "color-mix(in oklch, var(--status-success) 20%, var(--background))", color: "var(--status-success)", animation: "canvas-status-success-fade 2s ease-out forwards" }}
             aria-label="生成完成"
         >
             <CheckCircle2 className="size-3" strokeWidth={2} />
@@ -799,6 +835,7 @@ function NodeStatusBadge({ status, resultPending }: { status: "loading" | "succe
 
 function ConnectionSideRail({ side, scale, theme, visible = false, onPointerDown }: { side: "left" | "right"; scale: number; theme: CanvasTheme; visible?: boolean; onPointerDown: (event: React.PointerEvent, anchorRatio: number) => void }) {
     const handleRef = useRef<HTMLSpanElement>(null);
+    const railMetricsRef = useRef<{ bounds: DOMRect; scale: number } | null>(null);
     const [railHovered, setRailHovered] = useState(false);
     const inverseScale = 1 / Math.max(scale, 0.05);
     const railSize = 80;
@@ -810,17 +847,26 @@ function ConnectionSideRail({ side, scale, theme, visible = false, onPointerDown
     // circular hit zone, then offsets it toward the node edge. Keep that
     // visual layer separate from the real centered connection anchor.
     const sideOffset = side === "left" ? 25 : -25;
+    const showHandle = visible || railHovered;
 
     const resetHandle = useCallback(() => {
+        railMetricsRef.current = null;
         if (!handleRef.current) return;
         handleRef.current.style.transform = `translate(${sideOffset}px, 0) scale(1)`;
     }, [sideOffset]);
 
-    const updateHandle = (event: React.PointerEvent<HTMLButtonElement>) => {
-        const bounds = event.currentTarget.getBoundingClientRect();
+    const updateHandle = (event: React.PointerEvent<HTMLButtonElement>, refreshMetrics = false) => {
+        if (refreshMetrics || !railMetricsRef.current) {
+            railMetricsRef.current = {
+                bounds: event.currentTarget.getBoundingClientRect(),
+                scale: readLiveViewportScale(event.currentTarget, scale),
+            };
+        }
+        const { bounds, scale: liveScale } = railMetricsRef.current;
+        const liveInverseScale = 1 / Math.max(liveScale, 0.05);
         const height = Math.max(bounds.height, 1);
         const followLimit = 30;
-        const railScreenWidth = railSize * scale;
+        const railScreenWidth = railSize * liveScale;
         const centerX = side === "left" ? bounds.right - railScreenWidth / 2 : bounds.left + railScreenWidth / 2;
         const deltaX = event.clientX - centerX;
         const deltaY = event.clientY - (bounds.top + height / 2);
@@ -830,8 +876,8 @@ function ConnectionSideRail({ side, scale, theme, visible = false, onPointerDown
         // While the pointer is inside the rail LibTV uses the rail center as
         // the origin. The side-specific +/-25px offset is only the resting
         // position used after leaving the rail.
-        const offsetX = offsetScreenX * inverseScale;
-        const offsetY = offsetScreenY * inverseScale;
+        const offsetX = offsetScreenX * liveInverseScale;
+        const offsetY = offsetScreenY * liveInverseScale;
         if (handleRef.current) handleRef.current.style.transform = `translate(${offsetX}px, ${offsetY}px) scale(${focus})`;
     };
 
@@ -839,13 +885,13 @@ function ConnectionSideRail({ side, scale, theme, visible = false, onPointerDown
         <button
             type="button"
             data-canvas-connection-rail={side}
-            className={`group pointer-events-auto absolute top-1/2 z-[var(--node-z-overlay)] flex -translate-y-1/2 items-center justify-center touch-none cursor-crosshair rounded-full outline-none transition-opacity duration-150 ${visible || railHovered ? "opacity-100" : "opacity-0"}`}
+            className={`group pointer-events-auto absolute top-1/2 z-[var(--node-z-overlay)] flex -translate-y-1/2 items-center justify-center touch-none cursor-crosshair rounded-full outline-none transition-opacity duration-150 ${showHandle ? "opacity-100" : "opacity-0"}`}
             style={{ width: railHovered ? railSize : restingRailWidth, height: `min(100%, ${railSize}px)`, cursor: "crosshair", ...(side === "left" ? { right: "100%" } : { left: "100%" }) }}
             onPointerEnter={(event) => {
                 setRailHovered(true);
-                updateHandle(event);
+                updateHandle(event, true);
             }}
-            onPointerMove={updateHandle}
+            onPointerMove={(event) => updateHandle(event)}
             onPointerLeave={() => {
                 setRailHovered(false);
                 resetHandle();
@@ -855,42 +901,43 @@ function ConnectionSideRail({ side, scale, theme, visible = false, onPointerDown
             onBlur={() => { setRailHovered(false); resetHandle(); }}
             aria-label={`${side === "left" ? "输入" : "输出"}连接点，单击创建节点或拖动连线`}
         >
-            <span
-                ref={handleRef}
-                className="absolute top-1/2 block transition-transform duration-[80ms] ease-out group-hover:brightness-125 group-focus-visible:brightness-125"
-                style={{
-                    display: visible || railHovered ? undefined : "none",
-                    left: side === "left" ? `calc(100% - ${railSize / 2}px)` : railSize / 2,
-                    width: handleSize,
-                    height: handleSize,
-                    marginLeft: -handleSize / 2,
-                    marginTop: -handleSize / 2,
-                    transform: `translate(${sideOffset}px, 0) scale(1)`,
-                    transition: "transform 80ms ease-out",
-                    transformOrigin: "center",
-                    willChange: railHovered ? "transform" : undefined,
-                }}
-            >
-                <svg
-                    aria-hidden="true"
-                    className="block"
-                    width={handleSize}
-                    height={handleSize}
-                    viewBox="0 0 20 20"
-                    fill="none"
+            {showHandle ? (
+                <span
+                    ref={handleRef}
+                    className="absolute top-1/2 block transition-transform duration-[80ms] ease-out group-hover:brightness-125 group-focus-visible:brightness-125"
                     style={{
-                        position: "absolute",
-                        left: "50%",
-                        top: "50%",
+                        left: side === "left" ? `calc(100% - ${railSize / 2}px)` : railSize / 2,
+                        width: handleSize,
+                        height: handleSize,
                         marginLeft: -handleSize / 2,
                         marginTop: -handleSize / 2,
+                        transform: `translate(${sideOffset}px, 0) scale(1)`,
+                        transition: "transform 80ms ease-out",
+                        transformOrigin: "center",
+                        willChange: railHovered ? "transform" : undefined,
                     }}
                 >
-                    <circle cx="10" cy="10" r="9.35" fill={theme.spatial.elevated} />
-                    <circle cx="10" cy="10" r="9.35" stroke={theme.node.activeStroke} strokeWidth="1.2" />
-                    <path d="M10 6.5v7M6.5 10h7" stroke={theme.node.activeStroke} strokeWidth="1.5" strokeLinecap="round" />
-                </svg>
-            </span>
+                    <svg
+                        aria-hidden="true"
+                        className="block"
+                        width={handleSize}
+                        height={handleSize}
+                        viewBox="0 0 20 20"
+                        fill="none"
+                        style={{
+                            position: "absolute",
+                            left: "50%",
+                            top: "50%",
+                            marginLeft: -handleSize / 2,
+                            marginTop: -handleSize / 2,
+                        }}
+                    >
+                        <circle cx="10" cy="10" r="9.35" fill={theme.spatial.elevated} />
+                        <circle cx="10" cy="10" r="9.35" stroke={theme.node.activeStroke} strokeWidth="1.2" />
+                        <path d="M10 6.5v7M6.5 10h7" stroke={theme.node.activeStroke} strokeWidth="1.5" strokeLinecap="round" />
+                    </svg>
+                </span>
+            ) : null}
         </button>
     );
 }

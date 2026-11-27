@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 
 import { buildNodeGenerationInputs, type NodeGenerationInput } from "@/components/canvas/canvas-node-generation";
 import { isFrameNode } from "@/lib/canvas/canvas-frame";
-import { CANVAS_LOD_ENTER_SCREEN_PX, canvasLodTypicalNodeExtent, resolveCanvasLodActive } from "@/lib/canvas/canvas-lod";
+import { CANVAS_LOD_DENSE_ENTER_SCREEN_PX, CANVAS_LOD_DENSE_VISIBLE_COUNT, CANVAS_LOD_ENTER_SCREEN_PX, canvasLodTypicalNodeExtent, resolveCanvasLodActive } from "@/lib/canvas/canvas-lod";
 import { prewarmCanvasLodThumbnails } from "@/lib/canvas/canvas-lod-thumbnails";
 import { sameNodeSemanticData } from "@/lib/canvas/canvas-project-domain";
 import { canvasNodeRenderPadding, CANVAS_MAX_RENDERED_CONNECTIONS, shouldReduceCanvasMediaEffects } from "@/lib/canvas/canvas-performance-mode";
@@ -54,6 +54,8 @@ type UseCanvasRenderModelOptions = {
 const EMPTY_LOD_NODES: CanvasNodeData[] = [];
 const EMPTY_PINNED_NODE_IDS: ReadonlySet<string> = new Set();
 const EMPTY_CONFIG_INPUTS_BY_ID = new Map<string, NodeGenerationInput[]>();
+const EMPTY_RELATED_HIGHLIGHT = { nodeIds: new Set<string>(), connectionIds: new Set<string>() };
+const EMPTY_BATCH_MOTION_BY_ID = new Map<string, { x: number; y: number; index: number }>();
 
 function sameConfigInputs(left: NodeGenerationInput[] | undefined, right: NodeGenerationInput[] | undefined) {
     if (left === right) return true;
@@ -114,28 +116,34 @@ export function useCanvasRenderModel({
     const reduceMediaEffects = useMemo(() => shouldReduceCanvasMediaEffects(mediaPerformanceMode, nodes), [mediaPerformanceMode, nodes]);
     const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
     const nodeIndexById = useMemo(() => new Map(nodes.map((node, index) => [node.id, index])), [nodes]);
-    // These maps are consumed by both virtualization and node chrome. Building
-    // them together keeps a metadata update from walking a 50k-node array six
-    // separate times before React can paint the next frame.
-    const nodeDerivedData = useMemo(() => {
+    const semanticNodesRef = useRef(nodes);
+    const semanticNodes = useMemo(() => {
+        const previous = semanticNodesRef.current;
+        const positionOnlyChange = previous.length === nodes.length && nodes.every((node, index) => sameNodeSemanticData(node, previous[index]));
+        if (!positionOnlyChange) semanticNodesRef.current = nodes;
+        return semanticNodesRef.current;
+    }, [nodes]);
+    // Position-independent derived maps depend on semanticNodes so dropping a
+    // dragged node does not rebuild all 6 Maps/Sets across the entire canvas.
+    const semanticDerivedData = useMemo(() => {
+        const semanticNodeById = new Map(semanticNodes.map((node) => [node.id, node]));
         const collapsedBatchChildIds = new Set<string>();
         const renderHiddenNodeIds = new Set<string>();
         const frameChildrenById = new Map<string, CanvasNodeData[]>();
         const canvasImageNodes: CanvasNodeData[] = [];
         const batchRoots: CanvasNodeData[] = [];
-        const batchMotionById = new Map<string, { x: number; y: number; index: number }>();
         const batchChildIndexByRootId = new Map<string, Map<string, number>>();
 
-        for (const node of nodes) {
+        for (const node of semanticNodes) {
             const rootId = node.metadata?.batchRootId;
-            const root = rootId ? nodeById.get(rootId) : undefined;
+            const root = rootId ? semanticNodeById.get(rootId) : undefined;
             if (root && !root.metadata?.imageBatchExpanded) {
                 collapsedBatchChildIds.add(node.id);
                 if (!collapsingBatchIds.has(root.id)) renderHiddenNodeIds.add(node.id);
             }
 
             if (rootId && collapsingBatchIds.has(rootId)) renderHiddenNodeIds.delete(node.id);
-            const parent = node.parentId ? nodeById.get(node.parentId) : undefined;
+            const parent = node.parentId ? semanticNodeById.get(node.parentId) : undefined;
             if (parent && isFrameNode(parent)) {
                 const children = frameChildrenById.get(parent.id);
                 if (children) children.push(node);
@@ -151,10 +159,23 @@ export function useCanvasRenderModel({
             }
         }
 
+        const batchChildCountById = new Map<string, number>();
         for (const root of batchRoots) {
             const childIndex = new Map((root.metadata?.batchChildIds || []).map((childId, index) => [childId, index]));
             batchChildIndexByRootId.set(root.id, childIndex);
+            let liveChildCount = 0;
+            for (const childId of childIndex.keys()) {
+                if (semanticNodeById.get(childId)?.metadata?.batchRootId === root.id) liveChildCount++;
+            }
+            batchChildCountById.set(root.id, liveChildCount);
         }
+
+        return { batchChildCountById, batchChildIndexByRootId, batchRoots, canvasImageNodes, collapsedBatchChildIds, frameChildrenById, renderHiddenNodeIds };
+    }, [collapsingBatchIds, semanticNodes]);
+    const { batchChildCountById, batchChildIndexByRootId, batchRoots, canvasImageNodes, frameChildrenById, renderHiddenNodeIds } = semanticDerivedData;
+    const batchMotionById = useMemo(() => {
+        if (batchRoots.length === 0) return EMPTY_BATCH_MOTION_BY_ID;
+        const map = new Map<string, { x: number; y: number; index: number }>();
         for (const node of nodes) {
             const rootId = node.metadata?.batchRootId;
             if (!rootId) continue;
@@ -162,19 +183,10 @@ export function useCanvasRenderModel({
             const index = batchChildIndexByRootId.get(rootId)?.get(node.id) ?? 0;
             const stackX = root ? root.position.x + 34 + index * 14 : node.position.x;
             const stackY = root ? root.position.y + 14 + index * 8 : node.position.y;
-            batchMotionById.set(node.id, { x: stackX - node.position.x, y: stackY - node.position.y, index: Math.max(index, 0) });
+            map.set(node.id, { x: stackX - node.position.x, y: stackY - node.position.y, index: Math.max(index, 0) });
         }
-
-        const batchChildCountById = new Map<string, number>();
-        for (const root of batchRoots) {
-            const childIndex = batchChildIndexByRootId.get(root.id);
-            const liveChildCount = [...(childIndex?.keys() || [])].filter((childId) => nodeById.get(childId)?.metadata?.batchRootId === root.id).length;
-            batchChildCountById.set(root.id, liveChildCount);
-        }
-
-        return { batchChildCountById, batchMotionById, canvasImageNodes, collapsedBatchChildIds, frameChildrenById, renderHiddenNodeIds };
-    }, [collapsingBatchIds, nodeById, nodes]);
-    const { batchChildCountById, batchMotionById, canvasImageNodes, collapsedBatchChildIds, frameChildrenById, renderHiddenNodeIds } = nodeDerivedData;
+        return map;
+    }, [batchChildIndexByRootId, batchRoots.length, nodeById, nodes]);
     const renderBounds = useMemo(() => {
         // A gesture refreshes this window only when the camera nears its edge
         // (see shouldRefreshCanvasVirtualization). The controller widens the
@@ -268,13 +280,15 @@ export function useCanvasRenderModel({
         const measuredExtent = canvasLodTypicalNodeExtent(regular);
         if (!viewportInteracting || typicalExtentRef.current <= 0) typicalExtentRef.current = measuredExtent;
         const typicalExtent = typicalExtentRef.current || measuredExtent;
-        const lodEnterScale = typicalExtent > 0 ? CANVAS_LOD_ENTER_SCREEN_PX / typicalExtent : 0;
+        const enterScreenPx = regular.length >= CANVAS_LOD_DENSE_VISIBLE_COUNT ? CANVAS_LOD_DENSE_ENTER_SCREEN_PX : CANVAS_LOD_ENTER_SCREEN_PX;
+        const lodEnterScale = typicalExtent > 0 ? enterScreenPx / typicalExtent : 0;
         const panOnly = viewportInteracting && lodScaleRef.current === viewport.k;
         const nextLodActive = panOnly ? lodActiveRef.current : resolveCanvasLodActive({
             previous: lodActiveRef.current,
             typicalExtent,
             scale: viewport.k,
             deferExit: viewportInteracting,
+            visibleCount: regular.length,
         });
         lodActiveRef.current = nextLodActive;
         lodScaleRef.current = viewport.k;
@@ -313,13 +327,6 @@ export function useCanvasRenderModel({
     }, [lodNodes, viewportInteracting, visibleNodes]);
 
     const imageAssets = useMemo(() => assets.filter((asset): asset is ImageAsset => asset.kind === "image" && asset.status !== "archived"), [assets]);
-    const semanticNodesRef = useRef(nodes);
-    const semanticNodes = useMemo(() => {
-        const previous = semanticNodesRef.current;
-        const positionOnlyChange = previous.length === nodes.length && nodes.every((node, index) => sameNodeSemanticData(node, previous[index]));
-        if (!positionOnlyChange) semanticNodesRef.current = nodes;
-        return semanticNodesRef.current;
-    }, [nodes]);
     const versionCompareNodes = useMemo(() => {
         if (!versionCompareRootId) return [];
         return nodes.filter((node) => (node.metadata?.versionOfNodeId || node.id) === versionCompareRootId).sort((a, b) => (a.metadata?.versionLabel || "").localeCompare(b.metadata?.versionLabel || ""));
@@ -365,9 +372,9 @@ export function useCanvasRenderModel({
         [nodeById, renderHiddenNodeIds, selectedNodeIds],
     );
     const relatedHighlight = useMemo(() => {
+        if (!activeNodeId) return EMPTY_RELATED_HIGHLIGHT;
         const nodeIds = new Set<string>();
         const connectionIds = new Set<string>();
-        if (!activeNodeId) return { nodeIds, connectionIds };
         nodeIds.add(activeNodeId);
         connections.forEach((connection) => {
             if (connection.fromNodeId !== activeNodeId && connection.toNodeId !== activeNodeId) return;
@@ -425,8 +432,9 @@ export function useCanvasRenderModel({
             const sourceFrom = nodeById.get(fromId);
             const sourceTo = nodeById.get(toId);
             if (!sourceFrom || !sourceTo) return [];
-            const from = dragPreview?.nodeIds.has(sourceFrom.id) ? { ...sourceFrom, position: { x: sourceFrom.position.x + dragPreview.x, y: sourceFrom.position.y + dragPreview.y } } : sourceFrom;
-            const to = dragPreview?.nodeIds.has(sourceTo.id) ? { ...sourceTo, position: { x: sourceTo.position.x + dragPreview.x, y: sourceTo.position.y + dragPreview.y } } : sourceTo;
+            const hasDragDelta = Boolean(dragPreview && (dragPreview.x !== 0 || dragPreview.y !== 0));
+            const from = hasDragDelta && dragPreview!.nodeIds.has(sourceFrom.id) ? { ...sourceFrom, position: { x: sourceFrom.position.x + dragPreview!.x, y: sourceFrom.position.y + dragPreview!.y } } : sourceFrom;
+            const to = hasDragDelta && dragPreview!.nodeIds.has(sourceTo.id) ? { ...sourceTo, position: { x: sourceTo.position.x + dragPreview!.x, y: sourceTo.position.y + dragPreview!.y } } : sourceTo;
             const connectionLeft = Math.min(from.position.x, to.position.x);
             const connectionTop = Math.min(from.position.y, to.position.y);
             const connectionRight = Math.max(from.position.x + from.width, to.position.x + to.width);
@@ -450,6 +458,7 @@ export function useCanvasRenderModel({
 
     const configInputsByIdRef = useRef<Map<string, NodeGenerationInput[]>>(EMPTY_CONFIG_INPUTS_BY_ID);
     const configInputsById = useMemo(() => {
+        if (viewportInteracting && configInputsByIdRef.current.size > 0) return configInputsByIdRef.current;
         const configNodeIds = new Set<string>();
         visibleNodes.forEach((node) => {
             if (node.type === CanvasNodeType.Config) configNodeIds.add(node.id);
@@ -470,7 +479,7 @@ export function useCanvasRenderModel({
         }
         configInputsByIdRef.current = map;
         return map;
-    }, [connections, dialogNodeId, nodeById, selectedNodeIds, semanticNodes, visibleNodes]);
+    }, [connections, dialogNodeId, nodeById, selectedNodeIds, semanticNodes, viewportInteracting, visibleNodes]);
     const activeDirectorNode = useMemo(() => semanticNodes.find((node) => node.id === directorNodeId) || null, [directorNodeId, semanticNodes]);
     const activeStylePresetId = useMemo(() => semanticNodes.find((node) => node.metadata?.workflowKind === "styleboard")?.metadata?.stylePresetId, [semanticNodes]);
     const activeScriptNode = useMemo(() => semanticNodes.find((node) => node.id === scriptEditorNodeId && node.type === CanvasNodeType.Script) || null, [scriptEditorNodeId, semanticNodes]);

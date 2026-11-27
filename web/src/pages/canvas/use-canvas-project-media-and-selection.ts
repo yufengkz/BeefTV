@@ -44,7 +44,7 @@ import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
 import type { Asset } from "@/stores/use-asset-store";
 import type { AiConfig } from "@/stores/use-config-store";
 import type { GenerationTask } from "@/services/api/task-center";
-import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
+import { CanvasNodeType, type CanvasNodeData, type Position } from "@/types/canvas";
 
 type MediaAndSelectionParams = {
     projectId: string;
@@ -347,6 +347,11 @@ export function useCanvasProjectMediaAndSelection({
         setDrawingNodeId,
     });
 
+    const handleNodeDropTarget = useCallback((ids: string[], point: Position) => {
+        const source = ids.length === 1 ? nodesRef.current.find((node) => node.id === ids[0]) : undefined;
+        return source ? workflowDropSlot(nodesRef.current, source, point)?.id : undefined;
+    }, [nodesRef]);
+
     const selectionController = useCanvasSelectionController({
         pageUi,
         projectId,
@@ -367,10 +372,7 @@ export function useCanvasProjectMediaAndSelection({
         onBatchConnectionTarget: handleBatchConnectionTargetClick,
         onLinkedFolderDrop: archiveNodesToLinkedFolder,
         onNodeDrop: workflowInstances.drop,
-        onNodeDropTarget: (ids, point) => {
-            const source = ids.length === 1 ? nodesRef.current.find((node) => node.id === ids[0]) : undefined;
-            return source ? workflowDropSlot(nodesRef.current, source, point)?.id : undefined;
-        },
+        onNodeDropTarget: handleNodeDropTarget,
         onDeselect: handleCanvasDeselect,
         snapToGrid,
     });

@@ -14,6 +14,9 @@ import type { CanvasNodeData, Position } from "@/types/canvas";
  */
 export const CANVAS_LOD_ENTER_SCREEN_PX = 140;
 export const CANVAS_LOD_EXIT_SCREEN_PX = 172;
+export const CANVAS_LOD_DENSE_VISIBLE_COUNT = 45;
+export const CANVAS_LOD_DENSE_ENTER_SCREEN_PX = 184;
+export const CANVAS_LOD_DENSE_EXIT_SCREEN_PX = 216;
 
 /** Median of each node's larger side, in world units. */
 export function canvasLodTypicalNodeExtent(nodes: readonly Pick<CanvasNodeData, "width" | "height">[]) {
@@ -22,15 +25,18 @@ export function canvasLodTypicalNodeExtent(nodes: readonly Pick<CanvasNodeData, 
     return extents[Math.floor(extents.length / 2)];
 }
 
-export function resolveCanvasLodActive({ previous, typicalExtent, scale, deferExit }: { previous: boolean; typicalExtent: number; scale: number; deferExit: boolean }) {
+export function resolveCanvasLodActive({ previous, typicalExtent, scale, deferExit, visibleCount = 0 }: { previous: boolean; typicalExtent: number; scale: number; deferExit: boolean; visibleCount?: number }) {
     if (!(typicalExtent > 0) || !(scale > 0)) return false;
     const screenExtent = typicalExtent * scale;
+    const dense = visibleCount >= CANVAS_LOD_DENSE_VISIBLE_COUNT;
+    const enterPx = dense ? CANVAS_LOD_DENSE_ENTER_SCREEN_PX : CANVAS_LOD_ENTER_SCREEN_PX;
+    const exitPx = dense ? CANVAS_LOD_DENSE_EXIT_SCREEN_PX : CANVAS_LOD_EXIT_SCREEN_PX;
     if (previous) {
         // Leaving overview mounts many cards at once; do it after the gesture.
         if (deferExit) return true;
-        return screenExtent < CANVAS_LOD_EXIT_SCREEN_PX;
+        return screenExtent < exitPx;
     }
-    return screenExtent < CANVAS_LOD_ENTER_SCREEN_PX;
+    return screenExtent < enterPx;
 }
 
 export type CanvasLodDragOffset = { x: number; y: number; nodeIds: ReadonlySet<string> } | null;

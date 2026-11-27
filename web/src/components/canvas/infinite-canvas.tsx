@@ -68,6 +68,7 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
     const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const lastPreviewNotifyRef = useRef(0);
     const interactingRef = useRef(false);
+    const gestureZoomedRef = useRef(false);
     const touchPointsRef = useRef(new Map<number, TouchPoint>());
     const pinchStateRef = useRef<PinchState>({ active: false, pointerIds: [-1, -1], initialDistance: 1, worldX: 0, worldY: 0, initialScale: viewport.k });
     const spacePressedRef = useRef(false);
@@ -85,6 +86,7 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
         pinchStateRef.current.active = false;
         touchPointsRef.current.clear();
         interactingRef.current = false;
+        gestureZoomedRef.current = false;
         if (frameRef.current) cancelAnimationFrame(frameRef.current);
         if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
         frameRef.current = null;
@@ -149,6 +151,7 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
     const scheduleViewportChange = useCallback(
         (next: ViewportTransform, commitAfterIdle = false) => {
             const scaleChanged = Math.abs(next.k - scaleRef.current) > 1e-6;
+            if (scaleChanged) gestureZoomedRef.current = true;
             viewportRef.current = next;
             scaleRef.current = next.k;
             const container = containerRef.current;
@@ -163,11 +166,13 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
                     return;
                 }
                 interactingRef.current = false;
+                gestureZoomedRef.current = false;
                 setCanvasViewportInteractionFlags(containerRef.current, false);
                 syncViewport();
                 syncTimerRef.current = null;
             };
-            syncTimerRef.current = setTimeout(finishIdleGesture, 120);
+            // macOS 触控板捏合缩放的惯性间隔常略大于 120ms，缩放手势适当延长静止提交阈值，避免中途反复触发重光栅化。
+            syncTimerRef.current = setTimeout(finishIdleGesture, gestureZoomedRef.current ? 200 : 120);
         },
         [containerRef, flushViewportPreview, syncViewport],
     );
@@ -395,6 +400,7 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
                 panState.current.isPanning = false;
                 panState.current.pointerId = -1;
                 interactingRef.current = false;
+                gestureZoomedRef.current = false;
                 if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
                 setCanvasViewportInteractionFlags(containerRef.current, false);
                 syncViewport();
@@ -411,6 +417,7 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
             panState.current.isPanning = false;
             panState.current.pointerId = -1;
             interactingRef.current = false;
+            gestureZoomedRef.current = false;
             if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
             setCanvasViewportInteractionFlags(containerRef.current, false);
             syncViewport();

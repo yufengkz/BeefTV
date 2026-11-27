@@ -34,7 +34,7 @@ export function CanvasFocusModeBar({ versionsOpen, onToggleVersions, syncStatus,
             role="toolbar"
             aria-label="专注模式工具栏"
         >
-            <div className="flex items-center gap-0.5 rounded-full p-1 backdrop-blur-2xl" style={{ background: theme.spatial.elevated, color: theme.node.text, boxShadow: "var(--workspace-overlay-shadow)" }}>
+            <div className="canvas-focus-mode-bar flex items-center gap-0.5 rounded-full p-1 backdrop-blur-2xl" style={{ background: theme.spatial.elevated, color: theme.node.text, boxShadow: "var(--workspace-overlay-shadow)" }}>
                 <Tooltip title="退出专注模式（Esc）">
                     <button
                         type="button"

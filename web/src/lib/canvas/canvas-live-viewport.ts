@@ -4,6 +4,9 @@ export const CANVAS_VIEWPORT_PREVIEW_EVENT = "canvas:viewport-preview";
 export const CANVAS_GRAPHICS_VIEWPORT_PREVIEW_EVENT = "canvas:graphics-viewport-preview";
 export const CANVAS_SELECTION_PREVIEW_EVENT = "canvas:selection-preview";
 export const CANVAS_NODE_DRAG_PREVIEW_EVENT = "canvas:node-drag-preview";
+export const CANVAS_ALIGNMENT_GUIDES_PREVIEW_EVENT = "canvas:alignment-guides-preview";
+
+export type CanvasAlignmentGuides = { vertical?: number; horizontal?: number };
 
 export type CanvasNodeDragPreview = {
     x: number;
@@ -27,6 +30,8 @@ type NodeDragPreviewDomState = {
     previousIds: Set<string>;
     compactTransform?: { element: HTMLElement; transform: string; origin: string };
     selectionBounds: HTMLElement | null;
+    selectionBoundsQueried: boolean;
+    selectionBoundsHidden: boolean;
 };
 
 type NodeSelectionPreviewDomState = {
@@ -213,58 +218,116 @@ export function applyCanvasNodeDragPreview(container: HTMLDivElement | null, pre
 
     let state = nodeDragPreviewDomStates.get(container);
     if (!state) {
-        state = { elementsById: new Map(), previousIds: new Set(), selectionBounds: null };
+        state = {
+            elementsById: new Map(),
+            previousIds: new Set(),
+            selectionBounds: null,
+            selectionBoundsQueried: false,
+            selectionBoundsHidden: false,
+        };
         nodeDragPreviewDomStates.set(container, state);
     }
 
-    if (state.compactTransform) {
+    if (state.compactTransform && (!preview || preview.compact?.nodeId !== state.compactTransform.element.dataset.nodeId)) {
         const { element, transform, origin } = state.compactTransform;
         element.style.transform = transform;
         element.style.transformOrigin = origin;
         delete element.dataset.canvasCompactDrag;
         state.compactTransform = undefined;
     }
-    for (const nodeId of state.previousIds) {
-        const el = state.elementsById.get(nodeId);
-        if (el) {
-            el.style.removeProperty("translate");
-            delete el.dataset.canvasNodeDragged;
-        }
-    }
-    state.selectionBounds?.style.removeProperty("translate");
-    state.selectionBounds?.style.removeProperty("visibility");
 
-    state.previousIds.clear();
     if (preview) {
-        // Build the lookup once per drag session. A single DOM scan is much
-        // cheaper than one selector query per selected node on every frame.
+        // Clear only nodes that left the active drag set. Never delete and
+        // re-add data-canvas-node-dragged on every frame: mutating data-*
+        // attributes 60x/s forces WebKit CSS selector matching and style recalc.
+        for (const nodeId of state.previousIds) {
+            if (preview.nodeIds.has(nodeId)) continue;
+            const el = state.elementsById.get(nodeId);
+            if (el) {
+                el.style.removeProperty("translate");
+                el.style.removeProperty("will-change");
+                delete el.dataset.canvasNodeDragged;
+            }
+            state.previousIds.delete(nodeId);
+        }
+
+        // Build element lookup once per drag session. For small drags (1-4 nodes),
+        // direct attribute lookup avoids scanning hundreds of mounted DOM nodes.
         if (state.elementsById.size === 0) {
-            container.querySelectorAll<HTMLElement>("[data-node-id]").forEach((element) => {
-                const nodeId = element.dataset.nodeId;
-                if (nodeId) state?.elementsById.set(nodeId, element);
-            });
-            state.selectionBounds = container.querySelector<HTMLElement>("[data-canvas-selection-bounds]");
+            if (preview.nodeIds.size <= 4 && typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+                for (const nodeId of preview.nodeIds) {
+                    const element = container.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(nodeId)}"]`);
+                    if (element) state.elementsById.set(nodeId, element);
+                }
+            } else {
+                container.querySelectorAll<HTMLElement>("[data-node-id]").forEach((element) => {
+                    const nodeId = element.dataset.nodeId;
+                    if (nodeId) state?.elementsById.set(nodeId, element);
+                });
+            }
         }
+
+        const translateValue = `${preview.x}px ${preview.y}px 0px`;
         for (const nodeId of preview.nodeIds) {
-            const element = state.elementsById.get(nodeId);
+            let element = state.elementsById.get(nodeId);
+            if ((!element || !element.isConnected) && typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+                element = container.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(nodeId)}"]`) || undefined;
+                if (element) state.elementsById.set(nodeId, element);
+            }
             if (!element || !element.isConnected) continue;
-            element.dataset.canvasNodeDragged = "true";
+            if (!state.previousIds.has(nodeId)) {
+                element.dataset.canvasNodeDragged = "true";
+                element.style.willChange = "transform";
+                state.previousIds.add(nodeId);
+            }
             if (preview.compact?.nodeId === nodeId) {
-                state.compactTransform = { element, transform: element.style.transform, origin: element.style.transformOrigin };
-                element.style.transformOrigin = "left top";
-                element.style.transform = `translate(${preview.compact.x}px, ${preview.compact.y}px) scale(${preview.compact.scale})`;
-                element.dataset.canvasCompactDrag = "true";
-            } else element.style.setProperty("translate", `${preview.x}px ${preview.y}px`);
-            state.previousIds.add(nodeId);
+                if (!state.compactTransform) {
+                    state.compactTransform = { element, transform: element.style.transform, origin: element.style.transformOrigin };
+                    element.style.transformOrigin = "left top";
+                    element.dataset.canvasCompactDrag = "true";
+                    element.style.removeProperty("translate");
+                }
+                element.style.transform = `translate3d(${preview.compact.x}px, ${preview.compact.y}px, 0) scale(${preview.compact.scale})`;
+            } else {
+                element.style.setProperty("translate", translateValue);
+            }
         }
-        if (!state.selectionBounds?.isConnected) {
+
+        // Only query [data-canvas-selection-bounds] once per multi-select drag;
+        // single-node drags have no selection bounds element and must not scan
+        // the entire canvas DOM tree 60 times per second.
+        if (preview.nodeIds.size > 1 && !state.selectionBoundsQueried) {
             state.selectionBounds = container.querySelector<HTMLElement>("[data-canvas-selection-bounds]");
+            state.selectionBoundsQueried = true;
         }
-        state.selectionBounds?.style.setProperty("translate", `${preview.x}px ${preview.y}px`);
-        if (preview.compact) state.selectionBounds?.style.setProperty("visibility", "hidden");
+        if (state.selectionBounds?.isConnected) {
+            state.selectionBounds.style.setProperty("translate", translateValue);
+            if (preview.compact && !state.selectionBoundsHidden) {
+                state.selectionBounds.style.setProperty("visibility", "hidden");
+                state.selectionBoundsHidden = true;
+            } else if (!preview.compact && state.selectionBoundsHidden) {
+                state.selectionBounds.style.removeProperty("visibility");
+                state.selectionBoundsHidden = false;
+            }
+        }
     } else {
+        for (const nodeId of state.previousIds) {
+            const el = state.elementsById.get(nodeId);
+            if (el) {
+                el.style.removeProperty("translate");
+                el.style.removeProperty("will-change");
+                delete el.dataset.canvasNodeDragged;
+            }
+        }
+        state.previousIds.clear();
+        state.selectionBounds?.style.removeProperty("translate");
+        if (state.selectionBoundsHidden) {
+            state.selectionBounds?.style.removeProperty("visibility");
+            state.selectionBoundsHidden = false;
+        }
         state.elementsById.clear();
         state.selectionBounds = null;
+        state.selectionBoundsQueried = false;
     }
 
     container.dispatchEvent(new CustomEvent<CanvasNodeDragPreview | null>(CANVAS_NODE_DRAG_PREVIEW_EVENT, { detail: preview }));
@@ -326,4 +389,14 @@ export function subscribeCanvasSelectionPreview(container: HTMLDivElement, liste
     const handlePreview = (event: Event) => listener((event as CustomEvent<SelectionBox>).detail);
     container.addEventListener(CANVAS_SELECTION_PREVIEW_EVENT, handlePreview);
     return () => container.removeEventListener(CANVAS_SELECTION_PREVIEW_EVENT, handlePreview);
+}
+
+export function applyCanvasAlignmentGuidesPreview(container: HTMLDivElement | null, guides: CanvasAlignmentGuides) {
+    container?.dispatchEvent(new CustomEvent<CanvasAlignmentGuides>(CANVAS_ALIGNMENT_GUIDES_PREVIEW_EVENT, { detail: guides }));
+}
+
+export function subscribeCanvasAlignmentGuidesPreview(container: HTMLDivElement, listener: (guides: CanvasAlignmentGuides) => void) {
+    const handlePreview = (event: Event) => listener((event as CustomEvent<CanvasAlignmentGuides>).detail);
+    container.addEventListener(CANVAS_ALIGNMENT_GUIDES_PREVIEW_EVENT, handlePreview);
+    return () => container.removeEventListener(CANVAS_ALIGNMENT_GUIDES_PREVIEW_EVENT, handlePreview);
 }

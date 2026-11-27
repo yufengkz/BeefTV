@@ -387,60 +387,143 @@ function clamp(value: number, min: number, max: number) {
 
 export type NodeAlignmentContext = {
     movingBounds: { left: number; top: number; right: number; bottom: number };
-    targets: Array<{ x: number[]; y: number[] }>;
+    /** Sorted, deduplicated anchor arrays [start, center, end] for O(log N) per-frame snapping. */
+    sortedX: [number[], number[], number[]];
+    sortedY: [number[], number[], number[]];
 };
+
+function sortUniqueNumbers(values: number[]): number[] {
+    if (values.length <= 1) return values;
+    values.sort((a, b) => a - b);
+    let write = 1;
+    for (let read = 1; read < values.length; read++) {
+        if (values[read] !== values[write - 1]) {
+            values[write++] = values[read];
+        }
+    }
+    values.length = write;
+    return values;
+}
+
+function findNearestSortedValue(sorted: number[], target: number, threshold: number): number | undefined {
+    const len = sorted.length;
+    if (len === 0) return undefined;
+    let lo = 0;
+    let hi = len - 1;
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (sorted[mid] < target) lo = mid + 1;
+        else hi = mid;
+    }
+    let bestValue: number | undefined;
+    let bestDist = threshold + 1;
+    const rightVal = sorted[lo];
+    const rightDist = Math.abs(rightVal - target);
+    if (rightDist <= threshold && rightDist < bestDist) {
+        bestDist = rightDist;
+        bestValue = rightVal;
+    }
+    if (lo > 0) {
+        const leftVal = sorted[lo - 1];
+        const leftDist = Math.abs(leftVal - target);
+        if (leftDist <= threshold && leftDist < bestDist) {
+            bestValue = leftVal;
+        }
+    }
+    return bestValue;
+}
 
 export function createNodeAlignmentContext(nodes: CanvasNodeData[], initialPositions: Array<{ id: string; x: number; y: number }>): NodeAlignmentContext | null {
     const movingIds = new Set(initialPositions.map((item) => item.id));
     const initialById = new Map(initialPositions.map((item) => [item.id, item]));
-    const movingNodes = nodes.filter((node) => movingIds.has(node.id));
-    if (!movingNodes.length) return null;
-    const nodeById = new Map(nodes.map((node) => [node.id, node]));
-    const left = Math.min(...movingNodes.map((node) => initialById.get(node.id)?.x ?? node.position.x));
-    const top = Math.min(...movingNodes.map((node) => initialById.get(node.id)?.y ?? node.position.y));
-    const right = Math.max(...movingNodes.map((node) => (initialById.get(node.id)?.x ?? node.position.x) + node.width));
-    const bottom = Math.max(...movingNodes.map((node) => (initialById.get(node.id)?.y ?? node.position.y) + node.height));
-    const targets = nodes.flatMap((node) => {
-        if (movingIds.has(node.id)) return [];
+    let left = Infinity;
+    let top = Infinity;
+    let right = -Infinity;
+    let bottom = -Infinity;
+    let movingCount = 0;
+    const nodeById = new Map<string, CanvasNodeData>();
+    for (const node of nodes) {
+        nodeById.set(node.id, node);
+        if (movingIds.has(node.id)) {
+            const init = initialById.get(node.id);
+            const nx = init?.x ?? node.position.x;
+            const ny = init?.y ?? node.position.y;
+            if (nx < left) left = nx;
+            if (ny < top) top = ny;
+            if (nx + node.width > right) right = nx + node.width;
+            if (ny + node.height > bottom) bottom = ny + node.height;
+            movingCount++;
+        }
+    }
+    if (!movingCount) return null;
+    const lefts: number[] = [];
+    const centerXs: number[] = [];
+    const rights: number[] = [];
+    const tops: number[] = [];
+    const centerYs: number[] = [];
+    const bottoms: number[] = [];
+    for (const node of nodes) {
+        if (movingIds.has(node.id)) continue;
         const batchRoot = node.metadata?.batchRootId ? nodeById.get(node.metadata.batchRootId) : null;
-        if (batchRoot && !batchRoot.metadata?.imageBatchExpanded) return [];
+        if (batchRoot && !batchRoot.metadata?.imageBatchExpanded) continue;
         const parent = node.parentId ? nodeById.get(node.parentId) : null;
-        if (parent && isFrameNode(parent) && parent.metadata?.frame?.collapsed) return [];
-        return [{
-            x: [node.position.x, node.position.x + node.width / 2, node.position.x + node.width],
-            y: [node.position.y, node.position.y + node.height / 2, node.position.y + node.height],
-        }];
-    });
-    return { movingBounds: { left, top, right, bottom }, targets };
+        if (parent && isFrameNode(parent) && parent.metadata?.frame?.collapsed) continue;
+        const x = node.position.x;
+        const y = node.position.y;
+        lefts.push(x);
+        centerXs.push(x + node.width / 2);
+        rights.push(x + node.width);
+        tops.push(y);
+        centerYs.push(y + node.height / 2);
+        bottoms.push(y + node.height);
+    }
+    return {
+        movingBounds: { left, top, right, bottom },
+        sortedX: [sortUniqueNumbers(lefts), sortUniqueNumbers(centerXs), sortUniqueNumbers(rights)],
+        sortedY: [sortUniqueNumbers(tops), sortUniqueNumbers(centerYs), sortUniqueNumbers(bottoms)],
+    };
 }
 
 export function calculateNodeAlignment(context: NodeAlignmentContext | null, rawOffset: Position, threshold: number) {
     if (!context) return { offset: rawOffset, guides: {} as { vertical?: number; horizontal?: number } };
     const { left, top, right, bottom } = context.movingBounds;
-    const movingX = [left + rawOffset.x, (left + right) / 2 + rawOffset.x, right + rawOffset.x];
-    const movingY = [top + rawOffset.y, (top + bottom) / 2 + rawOffset.y, bottom + rawOffset.y];
+    const mx0 = left + rawOffset.x;
+    const mx1 = (left + right) / 2 + rawOffset.x;
+    const mx2 = right + rawOffset.x;
+    const my0 = top + rawOffset.y;
+    const my1 = (top + bottom) / 2 + rawOffset.y;
+    const my2 = bottom + rawOffset.y;
+
     let bestXDelta: number | undefined;
     let bestXGuide: number | undefined;
-    let bestYDelta: number | undefined;
-    let bestYGuide: number | undefined;
-    context.targets.forEach(({ x: targetsX, y: targetsY }) => {
-        movingX.forEach((value, anchorIndex) => {
-            const target = targetsX[anchorIndex];
+    const movingX = [mx0, mx1, mx2];
+    for (let i = 0; i < 3; i++) {
+        const value = movingX[i];
+        const target = findNearestSortedValue(context.sortedX[i], value, threshold);
+        if (target !== undefined) {
             const delta = target - value;
-            if (Math.abs(delta) <= threshold && (bestXDelta === undefined || Math.abs(delta) < Math.abs(bestXDelta))) {
+            if (bestXDelta === undefined || Math.abs(delta) < Math.abs(bestXDelta)) {
                 bestXDelta = delta;
                 bestXGuide = target;
             }
-        });
-        movingY.forEach((value, anchorIndex) => {
-            const target = targetsY[anchorIndex];
+        }
+    }
+
+    let bestYDelta: number | undefined;
+    let bestYGuide: number | undefined;
+    const movingY = [my0, my1, my2];
+    for (let i = 0; i < 3; i++) {
+        const value = movingY[i];
+        const target = findNearestSortedValue(context.sortedY[i], value, threshold);
+        if (target !== undefined) {
             const delta = target - value;
-            if (Math.abs(delta) <= threshold && (bestYDelta === undefined || Math.abs(delta) < Math.abs(bestYDelta))) {
+            if (bestYDelta === undefined || Math.abs(delta) < Math.abs(bestYDelta)) {
                 bestYDelta = delta;
                 bestYGuide = target;
             }
-        });
-    });
+        }
+    }
+
     return {
         offset: { x: rawOffset.x + (bestXDelta || 0), y: rawOffset.y + (bestYDelta || 0) },
         guides: { vertical: bestXGuide, horizontal: bestYGuide },

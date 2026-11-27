@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ImgHTMLAttributes, type ReactNode, type RefObject } from "react";
 
+import { observeElementNearViewport } from "@/components/canvas/use-near-viewport";
 import { isProtectedResourceFileUrl, ownedResourceStorageKey, resourceIdFromStorageKey } from "@/services/api/resources";
 import { canUseSameOriginResourceAsset, resourcePreviewAssetUrl } from "@/services/media-asset-url";
 import { cacheResourceImagePreviewObjectUrl, cacheResourceObjectUrl, peekCachedResourceObjectUrl } from "@/services/resource-blob-cache";
@@ -49,36 +50,20 @@ export function CachedResourceImage({ storageKey: rawStorageKey, src = "", previ
             setNearViewport(true);
             return;
         }
-        let zoomWaitTimer: ReturnType<typeof setTimeout> | null = null;
         const rootEl = observerRootRef?.current ?? null;
-        const observer = new IntersectionObserver(
-            (entries) => {
-                if (!entries.some((entry) => entry.isIntersecting)) return;
-                if (image.closest('[data-canvas-viewport-zooming="true"]')) {
-                    if (!zoomWaitTimer) {
-                        const retryWhenZoomIdle = () => {
-                            zoomWaitTimer = null;
-                            if (!image.isConnected) return;
-                            if (image.closest('[data-canvas-viewport-zooming="true"]')) {
-                                zoomWaitTimer = setTimeout(retryWhenZoomIdle, 80);
-                                return;
-                            }
-                            observer.unobserve(image);
-                            observer.observe(image);
-                        };
-                        zoomWaitTimer = setTimeout(retryWhenZoomIdle, 80);
-                    }
-                    return;
-                }
-                setNearViewport(true);
-                observer.disconnect();
-            },
+        let unobserve: (() => void) | null = null;
+        unobserve = observeElementNearViewport(
+            image,
             { root: rootEl, rootMargin: rootEl ? "120px" : "240px" },
+            () => {
+                setNearViewport(true);
+                unobserve?.();
+                unobserve = null;
+            },
         );
-        observer.observe(image);
         return () => {
-            if (zoomWaitTimer) clearTimeout(zoomWaitTimer);
-            observer.disconnect();
+            unobserve?.();
+            unobserve = null;
         };
     }, [eager, observerRootRef, remoteResource]);
 

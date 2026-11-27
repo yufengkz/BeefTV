@@ -31,6 +31,7 @@ const LOD_BACKING_RELEASE_MS = 30_000;
 const LOD_TITLE_FONT = '500 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
 const LOD_TITLE_CACHE_LIMIT = 512;
 const lodTitleCache = new Map<string, string>();
+const EMPTY_ORDERED_NODES: CanvasNodeData[] = [];
 
 type PendingLodTitle = {
     title: string;
@@ -88,11 +89,12 @@ export function CanvasLodLayer(props: CanvasLodLayerProps) {
     }, []);
 
     const orderedNodes = useMemo(() => {
+        if (!props.active) return EMPTY_ORDERED_NODES;
         const sorted = sortCanvasNodesByStackOrder(props.nodes, props.nodeStackOrder);
         if (!props.selectedNodeIds.size) return sorted;
         // Selected DOM cards are raised above their peers; keep the same order.
         return [...sorted.filter((node) => !props.selectedNodeIds.has(node.id)), ...sorted.filter((node) => props.selectedNodeIds.has(node.id))];
-    }, [props.nodeStackOrder, props.nodes, props.selectedNodeIds]);
+    }, [props.active, props.nodeStackOrder, props.nodes, props.selectedNodeIds]);
     const orderedRef = useRef(orderedNodes);
     orderedRef.current = orderedNodes;
 

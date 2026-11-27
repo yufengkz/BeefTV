@@ -1,5 +1,5 @@
 import { motion, useMotionTemplate, useMotionValue, useReducedMotion, useSpring, useTransform, type HTMLMotionProps, type MotionStyle } from "motion/react";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 import { aceternityMotion } from "@/lib/aceternity-motion";
@@ -12,6 +12,8 @@ type CometCardProps = Omit<HTMLMotionProps<"div">, "children"> & {
     disabled?: boolean;
     glare?: boolean;
 };
+
+const CANVAS_INTERACTING_SELECTOR = '[data-canvas-viewport-interacting="true"], [data-canvas-node-dragging="true"]';
 
 const windowBlurSubscribers = new Set<() => void>();
 let windowBlurListening = false;
@@ -35,11 +37,41 @@ function resetCometCardsAfterWindowBlur() {
     windowBlurSubscribers.forEach((reset) => reset());
 }
 
-export function CometCard({ containerClassName, className, rotateDepth = 5.5, translateDepth = 5, disabled = false, glare = true, children, style, onMouseEnter, onMouseMove, onMouseLeave, onPointerCancel, ...props }: CometCardProps) {
+export function CometCard(props: CometCardProps) {
+    if (props.disabled) {
+        const {
+            containerClassName,
+            className,
+            children,
+            style,
+            rotateDepth: _rotateDepth,
+            translateDepth: _translateDepth,
+            disabled: _disabled,
+            glare: _glare,
+            ...rest
+        } = props;
+        return (
+            <div className={cn("aceternity-comet-perspective h-full w-full", containerClassName)} data-comet-active="false">
+                <div
+                    {...(rest as HTMLAttributes<HTMLDivElement>)}
+                    className={cn("aceternity-comet-card relative h-full w-full", className)}
+                    data-comet-active="false"
+                    style={style as CSSProperties | undefined}
+                >
+                    <div className="relative z-10 h-full w-full rounded-[inherit]">{children}</div>
+                </div>
+            </div>
+        );
+    }
+    return <InteractiveCometCard {...props} />;
+}
+
+function InteractiveCometCard({ containerClassName, className, rotateDepth = 5.5, translateDepth = 5, disabled = false, glare = true, children, style, onMouseEnter, onMouseMove, onMouseLeave, onPointerCancel, ...props }: CometCardProps) {
     const reducedMotion = useReducedMotion();
     const motionEnabled = !disabled && !reducedMotion;
     const [motionActive, setMotionActive] = useState(false);
     const settleTimerRef = useRef<number | null>(null);
+    const cardRectRef = useRef<DOMRect | null>(null);
     const x = useMotionValue(0);
     const y = useMotionValue(0);
     const springX = useSpring(x, aceternityMotion.spring.surface);
@@ -60,6 +92,7 @@ export function CometCard({ containerClassName, className, rotateDepth = 5.5, tr
     }, []);
 
     const resetMotion = useCallback((immediate = false) => {
+        cardRectRef.current = null;
         x.set(0);
         y.set(0);
         clearSettleTimer();
@@ -96,15 +129,16 @@ export function CometCard({ containerClassName, className, rotateDepth = 5.5, tr
                 whileHover={motionEnabled && motionActive ? { scale: 1.022, z: 28 } : undefined}
                 transition={aceternityMotion.spring.surface}
                 onMouseEnter={(event) => {
-                    if (motionEnabled) {
+                    if (motionEnabled && !event.currentTarget.closest(CANVAS_INTERACTING_SELECTOR)) {
                         clearSettleTimer();
+                        cardRectRef.current = event.currentTarget.getBoundingClientRect();
                         setMotionActive(true);
                     }
                     onMouseEnter?.(event);
                 }}
                 onMouseMove={(event) => {
-                    if (motionEnabled) {
-                        const rect = event.currentTarget.getBoundingClientRect();
+                    if (motionEnabled && motionActive && !event.currentTarget.closest(CANVAS_INTERACTING_SELECTOR)) {
+                        const rect = cardRectRef.current || (cardRectRef.current = event.currentTarget.getBoundingClientRect());
                         x.set((event.clientX - rect.left) / Math.max(rect.width, 1) - 0.5);
                         y.set((event.clientY - rect.top) / Math.max(rect.height, 1) - 0.5);
                     }

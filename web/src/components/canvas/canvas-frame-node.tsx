@@ -15,25 +15,16 @@ import { CanvasNodeType, type CanvasFolderStyle, type CanvasFolderTheme, type Ca
 
 type ResizeCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 
-export const CanvasFrameNode = React.memo(function CanvasFrameNode({
-    data,
-    dragOffset,
-    childNodes,
-    scale,
-    isSelected,
-    isDropTarget,
-    onMouseDown,
-    onResize,
-    onToggleCollapsed,
-    onUnpackFolder,
-    onFolderStyleChange,
-    onFolderThemeChange = () => undefined,
-    onTitleChange,
-    onContextMenu,
-    readOnly = false,
-    onHoverStart,
-    onHoverEnd,
-}: {
+const NOOP_FOLDER_THEME_CHANGE = () => undefined;
+
+function readLiveViewportScale(element: Element | null, fallback: number): number {
+    const viewport = element?.closest<HTMLElement>("[data-canvas-viewport]");
+    if (!viewport) return fallback;
+    const raw = Number.parseFloat(viewport.style.getPropertyValue("--canvas-live-scale"));
+    return Number.isFinite(raw) && raw > 0 ? raw : fallback;
+}
+
+type CanvasFrameNodeProps = {
     data: CanvasNodeData;
     dragOffset?: Position;
     childNodes: CanvasNodeData[];
@@ -51,7 +42,27 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
     readOnly?: boolean;
     onHoverStart?: (nodeId: string) => void;
     onHoverEnd?: (nodeId: string) => void;
-}) {
+};
+
+export const CanvasFrameNode = React.memo(function CanvasFrameNode({
+    data,
+    dragOffset,
+    childNodes,
+    scale,
+    isSelected,
+    isDropTarget,
+    onMouseDown,
+    onResize,
+    onToggleCollapsed,
+    onUnpackFolder,
+    onFolderStyleChange,
+    onFolderThemeChange = NOOP_FOLDER_THEME_CHANGE,
+    onTitleChange,
+    onContextMenu,
+    readOnly = false,
+    onHoverStart,
+    onHoverEnd,
+}: CanvasFrameNodeProps) {
     const { message } = App.useApp();
     const batchDownloading = useCanvasBatchDownloadPending();
     const theme = canvasThemes[useActiveTheme()];
@@ -145,7 +156,7 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
             startWidth: data.width,
             startHeight: data.height,
             nodeId: data.id,
-            scale,
+            scale: readLiveViewportScale(event.currentTarget, scale),
             childBounds,
             onResize,
         };
@@ -383,7 +394,31 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
             ) : null}
         </div>
     );
-});
+}, areCanvasFrameNodePropsEqual);
+
+function areCanvasFrameNodePropsEqual(previous: CanvasFrameNodeProps, next: CanvasFrameNodeProps): boolean {
+    const scaleMatters = next.isSelected || next.data.type === CanvasNodeType.Workflow || previous.scale < 0.5 || next.scale < 0.5;
+    return (
+        previous.data === next.data &&
+        previous.dragOffset?.x === next.dragOffset?.x &&
+        previous.dragOffset?.y === next.dragOffset?.y &&
+        previous.childNodes === next.childNodes &&
+        (!scaleMatters || Math.abs(previous.scale - next.scale) < 1e-6) &&
+        previous.isSelected === next.isSelected &&
+        previous.isDropTarget === next.isDropTarget &&
+        previous.readOnly === next.readOnly &&
+        previous.onMouseDown === next.onMouseDown &&
+        previous.onResize === next.onResize &&
+        previous.onToggleCollapsed === next.onToggleCollapsed &&
+        previous.onUnpackFolder === next.onUnpackFolder &&
+        previous.onFolderStyleChange === next.onFolderStyleChange &&
+        previous.onFolderThemeChange === next.onFolderThemeChange &&
+        previous.onTitleChange === next.onTitleChange &&
+        previous.onContextMenu === next.onContextMenu &&
+        previous.onHoverStart === next.onHoverStart &&
+        previous.onHoverEnd === next.onHoverEnd
+    );
+}
 
 function frameWorkflowLabel(kind?: NonNullable<CanvasNodeData["metadata"]>["workflowKind"]) {
     if (kind === "storyboard") return "分镜";

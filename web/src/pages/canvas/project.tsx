@@ -311,12 +311,6 @@ function InfiniteCanvasPage() {
     // 助手只接受属于当前画布的选中项：切画布那一帧仍可能残留旧 id，这里做硬约束，
     // 不让跨画布的 id 进入请求（后端会按画布校验并拒绝整个回合）。
     const { selectedIds: assistantSelectedNodeIds, askSelectedNodes } = useCanvasSelectionContext(projectId, currentProject?.title, nodes, selectedNodeIds, projectLoaded, openAssistant);
-    // 助手的 @ 菜单覆盖整张画布，而不是只覆盖能当生成输入的资源节点。
-    const assistantMentionReferences = useMemo(() => buildCanvasAgentMentionReferences(nodes), [nodes]);
-    // 扩展节点（对比/图表/调色）要读自己的上游才能渲染，经 Context 下发；
-    // 取上游复用 canvas-resource-references 的实现，别在这里另写一份。必须 memo——
-    // 每帧新对象会让所有节点跟着重渲染，错题本里多条崩溃都出在画布高频更新。
-    const nodeGraphContext = useMemo<CanvasNodeGraphContextValue>(() => ({ getUpstreamNodes: (nodeId: string) => getContextResourceNodes(nodeId, nodes, connections), getNode: (nodeId: string) => nodes.find((node) => node.id === nodeId) }), [connections, nodes]);
 
     // 旧内置 Agent 的深链参数（?agent=1 / ?conversation=）仍然存在于历史书签里。
     // 画布不再有 Agent 停靠面板，这里只把参数剥离，让旧链接落到正常可用的画布，
@@ -529,6 +523,15 @@ function InfiniteCanvasPage() {
     });
 
     const { linkedProjectQuery, timelineAssetInsert, mediaTools, nodeOperations, nodeEditor, handleProjectFolderInsert, renderModel, dialogNode } = mediaSelection;
+    // 助手的 @ 菜单与扩展节点上下文只依赖语义数据（semanticNodes），拖动节点位置松手时不重算。
+    const assistantMentionReferences = useMemo(() => buildCanvasAgentMentionReferences(renderModel.semanticNodes), [renderModel.semanticNodes]);
+    const nodeGraphContext = useMemo<CanvasNodeGraphContextValue>(() => {
+        const semanticById = new Map(renderModel.semanticNodes.map((node) => [node.id, node]));
+        return {
+            getUpstreamNodes: (nodeId: string) => getContextResourceNodes(nodeId, renderModel.semanticNodes, connections),
+            getNode: (nodeId: string) => semanticById.get(nodeId),
+        };
+    }, [connections, renderModel.semanticNodes]);
     const { handleFrameToggle, toggleBatchExpanded } = nodeEditor;
     const { deleteNodes, setPrimaryVersion } = nodeOperations;
     const { nodeById, toolbarNode } = renderModel;
