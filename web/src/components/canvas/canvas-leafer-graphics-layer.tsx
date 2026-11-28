@@ -359,8 +359,9 @@ function liveSelectedNodeBounds(bounds: NonNullable<NodeBounds>, preview: Canvas
 function syncLiveSelectionBounds(scene: OverlayScene, props: CanvasLeaferGraphicsLayerProps, viewportScale: number) {
     const bounds = props.selectedNodeBounds;
     const selection = props.selectionBox;
-    scene.selectionBounds.visible = Boolean(bounds && !selection && !scene.dragPreview?.compact);
-    if (!bounds || selection) return;
+    const nextVisible = Boolean(bounds && !selection && !scene.dragPreview?.compact);
+    if (scene.selectionBounds.visible !== nextVisible) scene.selectionBounds.visible = nextVisible;
+    if (!bounds || selection || !nextVisible) return;
     syncSelectionBounds(scene.selectionBounds, liveSelectedNodeBounds(bounds, scene.dragPreview), viewportScale);
     scene.selectionBounds.stroke = props.theme.node.label;
 }

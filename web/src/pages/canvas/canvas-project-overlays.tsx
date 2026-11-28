@@ -316,6 +316,7 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                     anchorRef={selectionBoundsElementRef}
                     containerRef={containerRef}
                     count={selectedNodeBounds.count}
+                    selectedBounds={selectedNodeBounds}
                     selectedVideoCount={selectedVideoNodes.length}
                     mergingVideos={Boolean(mergeVideoProgress)}
                     onAlign={alignSelectedNodes}

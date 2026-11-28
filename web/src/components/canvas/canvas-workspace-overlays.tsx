@@ -19,7 +19,7 @@ export type PendingConnectionCreate = {
     batchSourceNodeIds?: string[];
 };
 
-export function CanvasSelectionToolbar({ anchorRef, containerRef, count, children }: { anchorRef: RefObject<HTMLDivElement | null>; containerRef: RefObject<HTMLDivElement | null>; count: number; children: ReactNode }) {
+export function CanvasSelectionToolbar({ anchorRef, containerRef, count, selectedBounds, children }: { anchorRef: RefObject<HTMLDivElement | null>; containerRef: RefObject<HTMLDivElement | null>; count: number; selectedBounds?: { left: number; top: number; width: number; height: number } | null; children: ReactNode }) {
     const theme = canvasThemes[useActiveTheme()];
     const reducedMotion = useReducedMotion();
     const toolbarRef = useRef<HTMLDivElement>(null);
@@ -46,13 +46,26 @@ export function CanvasSelectionToolbar({ anchorRef, containerRef, count, childre
             }
             setAnchor((current) => (current?.left === left && current.top === top && current.placement === placement ? current : { left, top, placement }));
         };
-        const update = () => {
-            const bounds = element.getBoundingClientRect();
+        const update = (liveViewport?: ViewportTransform) => {
             const halfWidth = Math.min(toolbarWidth / 2, Math.max(0, containerBounds.width / 2 - 12));
-            const center = bounds.left - containerBounds.left + bounds.width / 2;
+            let center: number;
+            let boundsTop: number;
+            let boundsBottom: number;
+            if (liveViewport && selectedBounds) {
+                // O(1) math during preview frames avoids flushing WebKit layout right after world transform writes.
+                const pad = 12;
+                const leftPx = liveViewport.x + selectedBounds.left * liveViewport.k - pad;
+                const widthPx = selectedBounds.width * liveViewport.k + pad * 2;
+                boundsTop = liveViewport.y + selectedBounds.top * liveViewport.k - pad;
+                boundsBottom = boundsTop + selectedBounds.height * liveViewport.k + pad * 2;
+                center = leftPx + widthPx / 2;
+            } else {
+                const bounds = element.getBoundingClientRect();
+                center = bounds.left - containerBounds.left + bounds.width / 2;
+                boundsTop = bounds.top - containerBounds.top;
+                boundsBottom = bounds.bottom - containerBounds.top;
+            }
             const left = Math.min(Math.max(center, 12 + halfWidth), Math.max(12 + halfWidth, containerBounds.width - 12 - halfWidth));
-            const boundsTop = bounds.top - containerBounds.top;
-            const boundsBottom = bounds.bottom - containerBounds.top;
             const placement = boundsTop - toolbarHeight - 8 >= 68 ? "above" : "below";
             const top = placement === "above" ? boundsTop - 8 : Math.min(boundsBottom + 8, containerBounds.height - toolbarHeight - 12);
             applyPosition(left, top, placement);
@@ -69,14 +82,16 @@ export function CanvasSelectionToolbar({ anchorRef, containerRef, count, childre
         resizeObserver.observe(element);
         resizeObserver.observe(container);
         if (toolbarRef.current) resizeObserver.observe(toolbarRef.current);
-        const unsubscribeViewport = subscribeCanvasViewportPreview(container, update);
+        const unsubscribeViewport = selectedBounds
+            ? subscribeCanvasGraphicsViewportPreview(container, (next) => update(next))
+            : subscribeCanvasViewportPreview(container, () => update());
         window.addEventListener("resize", measure);
         return () => {
             resizeObserver.disconnect();
             unsubscribeViewport();
             window.removeEventListener("resize", measure);
         };
-    }, [anchorRef, containerRef, count]);
+    }, [anchorRef, containerRef, count, selectedBounds?.height, selectedBounds?.left, selectedBounds?.top, selectedBounds?.width]);
 
     if (!anchor) return null;
     const initialTransform = anchor.placement === "above"

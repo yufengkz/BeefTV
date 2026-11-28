@@ -494,6 +494,7 @@
         box-sizing: border-box;
         padding-inline: 0;
         background: transparent;
+        contain: layout style;
     }
 
     .canvas-node-title-edit-icon {

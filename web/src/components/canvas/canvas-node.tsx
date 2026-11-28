@@ -676,8 +676,9 @@ function isCanvasNodeScaleEquivalent(previous: CanvasNodeProps, next: CanvasNode
     if (Math.abs(previous.scale - next.scale) < 1e-6) return true;
     // Selected or active-editor nodes keep exact scale for toolbars/annotations.
     if (next.isSelected || next.annotationActive || next.maskEditActive) return false;
-    // Below 0.4x, ConnectionSideRail grows beyond its 20px minimum size.
-    if (previous.scale < 0.4 || next.scale < 0.4) return false;
+    // Below 0.4x, ConnectionSideRail grows beyond its 20px minimum size;
+    // skip tiny commit-step rerenders on idle unselected cards whose rails are hidden.
+    if ((previous.scale < 0.4 || next.scale < 0.4) && (next.forceInputVisible || Math.abs(previous.scale - next.scale) > 0.08)) return false;
     if (next.data.type === CanvasNodeType.Image) {
         const { width, height, metadata } = next.data;
         if (resourceIdFromStorageKey(metadata?.storageKey)) {
@@ -888,10 +889,14 @@ function ConnectionSideRail({ side, scale, theme, visible = false, onPointerDown
             className={`group pointer-events-auto absolute top-1/2 z-[var(--node-z-overlay)] flex -translate-y-1/2 items-center justify-center touch-none cursor-crosshair rounded-full outline-none transition-opacity duration-150 ${showHandle ? "opacity-100" : "opacity-0"}`}
             style={{ width: railHovered ? railSize : restingRailWidth, height: `min(100%, ${railSize}px)`, cursor: "crosshair", ...(side === "left" ? { right: "100%" } : { left: "100%" }) }}
             onPointerEnter={(event) => {
+                if (event.currentTarget.closest('[data-canvas-viewport-interacting="true"], [data-canvas-node-dragging="true"]')) return;
                 setRailHovered(true);
                 updateHandle(event, true);
             }}
-            onPointerMove={(event) => updateHandle(event)}
+            onPointerMove={(event) => {
+                if (event.currentTarget.closest('[data-canvas-viewport-interacting="true"], [data-canvas-node-dragging="true"]')) return;
+                updateHandle(event);
+            }}
             onPointerLeave={() => {
                 setRailHovered(false);
                 resetHandle();

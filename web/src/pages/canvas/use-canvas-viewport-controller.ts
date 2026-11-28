@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, type Dispatch, type MouseEvent, type SetStateAction } from "react";
+import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, type Dispatch, type MouseEvent, type SetStateAction } from "react";
 
 import { isNodeHiddenByCollapsedFrame } from "@/lib/canvas/canvas-frame";
 import { isHiddenBatchChild } from "@/lib/canvas/canvas-project-domain";
@@ -70,7 +70,7 @@ export function useCanvasViewportController({
             clearTimeout(commitTimerRef.current);
             commitTimerRef.current = null;
         }
-        lastVirtualizationRefreshAtRef.current = performance.now();
+        lastVirtualizationRefreshAtRef.current = 0;
         gestureRefreshCountRef.current = 0;
         setCanvasViewportInteractionFlags(containerRef.current, false);
         const current = committedViewportStateRef.current;
@@ -213,7 +213,13 @@ export function useCanvasViewportController({
         // it mid-zoom rerenders media cards and rebuilds their paint surfaces.
         // Culling still admits newly visible cards; commitViewport restores
         // sharp rendering once the gesture ends.
-        setVirtualizationViewport(culledWindow);
+        if (enteringLod) {
+            setVirtualizationViewport(culledWindow);
+        } else {
+            startTransition(() => {
+                setVirtualizationViewport(culledWindow);
+            });
+        }
     }, [cancelViewportTransition, lodEnterScaleRef, setVirtualizationViewport, size, viewportRef, virtualizationPausedRef]);
 
     return {

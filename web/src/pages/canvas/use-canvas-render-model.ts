@@ -457,8 +457,9 @@ export function useCanvasRenderModel({
     }, [connectionSpatialIndex, dragPreview, nodeById, renderBounds]);
 
     const configInputsByIdRef = useRef<Map<string, NodeGenerationInput[]>>(EMPTY_CONFIG_INPUTS_BY_ID);
+    const configInputsInitializedRef = useRef(false);
     const configInputsById = useMemo(() => {
-        if (viewportInteracting && configInputsByIdRef.current.size > 0) return configInputsByIdRef.current;
+        if (viewportInteracting && configInputsInitializedRef.current) return configInputsByIdRef.current;
         const configNodeIds = new Set<string>();
         visibleNodes.forEach((node) => {
             if (node.type === CanvasNodeType.Config) configNodeIds.add(node.id);
@@ -467,6 +468,7 @@ export function useCanvasRenderModel({
             if (nodeById.get(nodeId)?.type === CanvasNodeType.Config) configNodeIds.add(nodeId);
         });
         if (dialogNodeId && nodeById.get(dialogNodeId)?.type === CanvasNodeType.Config) configNodeIds.add(dialogNodeId);
+        configInputsInitializedRef.current = true;
         if (configNodeIds.size === 0) {
             configInputsByIdRef.current = EMPTY_CONFIG_INPUTS_BY_ID;
             return EMPTY_CONFIG_INPUTS_BY_ID;
@@ -494,18 +496,22 @@ export function useCanvasRenderModel({
         return targetNodes;
     }, [activeNodeId, dialogNodeId, nodeById, visibleNodes]);
     const canvasResourceReferencesRef = useRef<CanvasResourceReference[]>([]);
+    const canvasResourceReferencesInitializedRef = useRef(false);
     const canvasResourceReferences = useMemo(() => {
-        if (viewportInteracting && canvasResourceReferencesRef.current.length > 0) return canvasResourceReferencesRef.current;
+        if (viewportInteracting && canvasResourceReferencesInitializedRef.current) return canvasResourceReferencesRef.current;
         const next = buildCanvasResourceReferences(semanticNodes, connections, dialogNodeId || activeNodeId, resourceReferenceTargetNodes);
+        canvasResourceReferencesInitializedRef.current = true;
         return canvasResourceReferencesRef.current = reuseCanvasResourceReferences(canvasResourceReferencesRef.current, next);
     }, [activeNodeId, connections, dialogNodeId, resourceReferenceTargetNodes, semanticNodes, viewportInteracting]);
     const resourceReferenceByNodeId = useMemo(() => new Map(canvasResourceReferences.map((reference) => [reference.nodeId, reference])), [canvasResourceReferences]);
     const skillMentionReferences = useMemo(() => buildSkillMentionReferences(addedSkills), [addedSkills]);
     const mentionReferencesRef = useRef(new Map<string, CanvasResourceReference[]>());
+    const mentionReferencesInitializedRef = useRef(false);
     const mentionReferencesByNodeId = useMemo(() => {
-        if (viewportInteracting && mentionReferencesRef.current.size > 0) return mentionReferencesRef.current;
+        if (viewportInteracting && mentionReferencesInitializedRef.current) return mentionReferencesRef.current;
         const map = buildCanvasNodeMentionReferenceMap(semanticNodes, connections, visibleNodes);
         map.forEach((references, nodeId) => map.set(nodeId, reuseCanvasResourceReferences(mentionReferencesRef.current.get(nodeId), skillMentionReferences.length ? [...references, ...skillMentionReferences] : references)));
+        mentionReferencesInitializedRef.current = true;
         return mentionReferencesRef.current = map;
     }, [connections, semanticNodes, skillMentionReferences, viewportInteracting, visibleNodes]);
 

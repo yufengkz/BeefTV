@@ -12,6 +12,7 @@ type CanvasProjectSelectionToolbarProps = {
     anchorRef: RefObject<HTMLDivElement | null>;
     containerRef: RefObject<HTMLDivElement | null>;
     count: number;
+    selectedBounds?: { left: number; top: number; width: number; height: number } | null;
     selectedVideoCount: number;
     mergingVideos: boolean;
     onAlign: (mode: CanvasAlignmentMode) => void;
@@ -25,7 +26,7 @@ type CanvasProjectSelectionToolbarProps = {
     onSaveWorkflow?: () => void;
 };
 
-export function CanvasProjectSelectionToolbar({ anchorRef, containerRef, count, selectedVideoCount, mergingVideos, onAlign, onArrange, onCreateStoryboard, onCreateReferenceGroup, onPackToFolder, onBatchConnect, onMergeVideos, onAskAssistant, onSaveWorkflow }: CanvasProjectSelectionToolbarProps) {
+export function CanvasProjectSelectionToolbar({ anchorRef, containerRef, count, selectedBounds, selectedVideoCount, mergingVideos, onAlign, onArrange, onCreateStoryboard, onCreateReferenceGroup, onPackToFolder, onBatchConnect, onMergeVideos, onAskAssistant, onSaveWorkflow }: CanvasProjectSelectionToolbarProps) {
     const theme = canvasThemes[useCanvasThemeStore((state) => state.theme)];
 
     const handlers = {
@@ -55,7 +56,7 @@ export function CanvasProjectSelectionToolbar({ anchorRef, containerRef, count, 
     const items = resolveToolbarEntries("selection", ctx, prefs);
 
     return (
-        <CanvasSelectionToolbar anchorRef={anchorRef} containerRef={containerRef} count={count}>
+        <CanvasSelectionToolbar anchorRef={anchorRef} containerRef={containerRef} count={count} selectedBounds={selectedBounds}>
             <FloatingDock items={items} size="compact" className="canvas-floating-dock" style={canvasDockStyle(theme)} ariaLabel="多选节点布局工具" />
         </CanvasSelectionToolbar>
     );

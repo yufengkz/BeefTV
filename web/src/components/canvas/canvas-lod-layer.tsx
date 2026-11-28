@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type RefObjec
 
 import { canvasLodContainRect, canvasLodHitTest, type CanvasLodDragOffset } from "@/lib/canvas/canvas-lod";
 import { clearCanvasLodThumbnails, getCanvasLodThumbnail, setCanvasLodRedrawListener } from "@/lib/canvas/canvas-lod-thumbnails";
+import { sameCanvasViewport, shouldRebaseCanvasRaster } from "@/lib/canvas/canvas-leafer-viewport";
 import { subscribeCanvasGraphicsViewportPreview, subscribeCanvasNodeDragPreview } from "@/lib/canvas/canvas-live-viewport";
 import { sortCanvasNodesByStackOrder, type CanvasNodeStackOrder } from "@/lib/canvas/canvas-node-stack-order";
 import type { CanvasTheme } from "@/lib/canvas-theme";
@@ -28,6 +29,8 @@ type CanvasLodLayerProps = {
 const POINTER_IGNORE_SELECTOR = "[data-canvas-no-zoom],[data-connection-create-menu],[data-connection-id],.ant-modal,.ant-popover,.ant-dropdown,.ant-select-dropdown,.ant-picker-dropdown";
 const NODE_RADIUS = 12;
 const LOD_BACKING_RELEASE_MS = 30_000;
+const LOD_INTERACTIVE_OVERSCAN_PX = 256;
+const LOD_INTERACTIVE_TITLE_LIMIT = 24;
 const LOD_TITLE_FONT = '500 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
 const LOD_TITLE_CACHE_LIMIT = 512;
 const lodTitleCache = new Map<string, string>();
@@ -62,16 +65,42 @@ function lodPixelRatio() {
     return Math.min(2, Math.max(1, window.devicePixelRatio || 1));
 }
 
+function canPreviewLodRaster(
+    next: ViewportTransform,
+    raster: ViewportTransform,
+    width: number,
+    height: number,
+    overscan: number,
+) {
+    if (shouldRebaseCanvasRaster(next, raster)) return null;
+    const ratio = next.k / Math.max(raster.k, 1e-6);
+    const tx = next.x + overscan - (overscan + raster.x) * ratio;
+    const ty = next.y + overscan - (overscan + raster.y) * ratio;
+    const leftEdge = -overscan + tx;
+    const topEdge = -overscan + ty;
+    const rightEdge = leftEdge + (width + overscan * 2) * ratio;
+    const bottomEdge = topEdge + (height + overscan * 2) * ratio;
+    if (leftEdge > 0.5 || topEdge > 0.5 || rightEdge < width - 0.5 || bottomEdge < height - 0.5) return null;
+    return { tx, ty, ratio };
+}
+
 /**
  * Overview renderer: one screen-space canvas below the DOM world layer. It
- * is redrawn in the same animation frame as the world transform, so it never
- * lags the DOM cards that remain mounted for interaction.
+ * uses GPU transform preview across an overscanned backing store during
+ * pan/zoom and re-rasterizes at full Retina DPR when the gesture settles.
  */
 export function CanvasLodLayer(props: CanvasLodLayerProps) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const propsRef = useRef(props);
     propsRef.current = props;
     const viewportRef = useRef(props.viewport);
+    const rasterStateRef = useRef<{ viewport: ViewportTransform; overscan: number; dpr: number; hasPreview: boolean; valid: boolean }>({
+        viewport: props.viewport,
+        overscan: 0,
+        dpr: 1,
+        hasPreview: false,
+        valid: false,
+    });
     const dragRef = useRef<CanvasLodDragOffset>(null);
     const sizeRef = useRef({ width: 0, height: 0, dpr: 1, left: 0, top: 0 });
     const frameRef = useRef<number | null>(null);
@@ -80,12 +109,30 @@ export function CanvasLodLayer(props: CanvasLodLayerProps) {
     // Child layout effects run before the viewport's own ref is attached.
     const resolveContainer = useCallback(() => props.containerRef.current || canvasRef.current?.closest<HTMLDivElement>("[data-canvas-viewport]") || null, [props.containerRef]);
 
-    const ensureCanvasBackingSize = useCallback((canvas: HTMLCanvasElement) => {
-        const { width, height, dpr } = sizeRef.current;
-        const pixelWidth = width > 0 ? Math.max(1, Math.round(width * dpr)) : 0;
-        const pixelHeight = height > 0 ? Math.max(1, Math.round(height * dpr)) : 0;
+    const applyCanvasBackingLayout = useCallback((canvas: HTMLCanvasElement, width: number, height: number, renderDpr: number, overscan: number) => {
+        const cssWidth = width > 0 ? width + overscan * 2 : 0;
+        const cssHeight = height > 0 ? height + overscan * 2 : 0;
+        const pixelWidth = cssWidth > 0 ? Math.max(1, Math.round(cssWidth * renderDpr)) : 0;
+        const pixelHeight = cssHeight > 0 ? Math.max(1, Math.round(cssHeight * renderDpr)) : 0;
         if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
         if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
+        const nextLeft = overscan ? `${-overscan}px` : "0px";
+        const nextTop = overscan ? `${-overscan}px` : "0px";
+        const nextWidth = width > 0 ? `${cssWidth}px` : "100%";
+        const nextHeight = height > 0 ? `${cssHeight}px` : "100%";
+        if (canvas.style.left !== nextLeft) canvas.style.left = nextLeft;
+        if (canvas.style.top !== nextTop) canvas.style.top = nextTop;
+        if (canvas.style.width !== nextWidth) canvas.style.width = nextWidth;
+        if (canvas.style.height !== nextHeight) canvas.style.height = nextHeight;
+    }, []);
+
+    const resetCanvasPreviewTransform = useCallback((canvas: HTMLCanvasElement) => {
+        if (rasterStateRef.current.hasPreview || canvas.style.transform) {
+            canvas.style.transform = "";
+            canvas.style.transformOrigin = "";
+            canvas.style.willChange = "";
+            rasterStateRef.current.hasPreview = false;
+        }
     }, []);
 
     const orderedNodes = useMemo(() => {
@@ -105,22 +152,28 @@ export function CanvasLodLayer(props: CanvasLodLayerProps) {
         const canvas = canvasRef.current;
         const context = canvas?.getContext("2d");
         if (!canvas || !context) return;
-        context.setTransform(1, 0, 0, 1, 0, 0);
-        context.clearRect(0, 0, canvas.width, canvas.height);
         const viewport = viewportRef.current;
         const k = viewport.k;
         const container = propsRef.current.containerRef.current;
-        const isInteracting = container?.dataset.canvasViewportInteracting === "true" || container?.dataset.canvasNodeDragging === "true";
+        const isViewportInteracting = container?.dataset.canvasViewportInteracting === "true";
+        const isNodeDragging = container?.dataset.canvasNodeDragging === "true";
+        const isInteracting = isViewportInteracting || isNodeDragging;
+        const overscan = isViewportInteracting && !isNodeDragging ? LOD_INTERACTIVE_OVERSCAN_PX : 0;
+        const renderDpr = isInteracting ? 1 : dpr;
+        applyCanvasBackingLayout(canvas, width, height, renderDpr, overscan);
+        resetCanvasPreviewTransform(canvas);
         const allowQueue = !isInteracting;
-        context.setTransform(dpr * k, 0, 0, dpr * k, dpr * viewport.x, dpr * viewport.y);
+        context.setTransform(1, 0, 0, 1, 0, 0);
+        context.clearRect(0, 0, canvas.width, canvas.height);
+        context.setTransform(renderDpr * k, 0, 0, renderDpr * k, renderDpr * (viewport.x + overscan), renderDpr * (viewport.y + overscan));
         context.imageSmoothingEnabled = true;
         context.imageSmoothingQuality = isInteracting ? "low" : "medium";
-        const viewLeft = -viewport.x / k;
-        const viewTop = -viewport.y / k;
-        const viewRight = viewLeft + width / k;
-        const viewBottom = viewTop + height / k;
+        const viewLeft = (-viewport.x - overscan) / k;
+        const viewTop = (-viewport.y - overscan) / k;
+        const viewRight = (width + overscan - viewport.x) / k;
+        const viewBottom = (height + overscan - viewport.y) / k;
         const pixel = 1 / k;
-        const radius = NODE_RADIUS * k >= 1.5 ? NODE_RADIUS : 0;
+        const radius = !isInteracting && NODE_RADIUS * k >= 1.5 ? NODE_RADIUS : 0;
         const drag = dragRef.current;
         const requestRedraw = scheduleDrawRef.current;
         const pendingTitles: PendingLodTitle[] = [];
@@ -175,8 +228,8 @@ export function CanvasLodLayer(props: CanvasLodLayerProps) {
                 if (trimmed && screenWidth >= 28) {
                     pendingTitles.push({
                         title: trimmed,
-                        sx: viewport.x + x * k,
-                        sy: viewport.y + y * k - 5,
+                        sx: viewport.x + x * k + overscan,
+                        sy: viewport.y + y * k - 5 + overscan,
                         maxWidthPx: Math.max(screenWidth, Math.min(180, screenWidth * 1.35)),
                         color: isSelected ? theme.node.text : theme.node.label,
                     });
@@ -185,8 +238,8 @@ export function CanvasLodLayer(props: CanvasLodLayerProps) {
         }
         // Draw all titles in a single screen-space pass with a constant 11px font
         // so macOS CoreText keeps a 100% glyph cache hit rate during zoom/pan.
-        if (pendingTitles.length > 0 && typeof context.fillText === "function") {
-            context.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (pendingTitles.length > 0 && (!isInteracting || pendingTitles.length <= LOD_INTERACTIVE_TITLE_LIMIT) && typeof context.fillText === "function") {
+            context.setTransform(renderDpr, 0, 0, renderDpr, 0, 0);
             context.font = LOD_TITLE_FONT;
             context.textBaseline = "bottom";
             let lastColor = "";
@@ -199,7 +252,8 @@ export function CanvasLodLayer(props: CanvasLodLayerProps) {
                 context.fillText(label, item.sx, item.sy, item.maxWidthPx);
             }
         }
-    }, []);
+        rasterStateRef.current = { viewport, overscan, dpr: renderDpr, hasPreview: false, valid: true };
+    }, [applyCanvasBackingLayout, resetCanvasPreviewTransform]);
 
     const scheduleDraw = useCallback(() => {
         if (frameRef.current !== null) return;
@@ -232,8 +286,9 @@ export function CanvasLodLayer(props: CanvasLodLayerProps) {
             const rect = container.getBoundingClientRect();
             const dpr = lodPixelRatio();
             sizeRef.current = { width: rect.width, height: rect.height, dpr, left: rect.left, top: rect.top };
+            rasterStateRef.current.valid = false;
             if (propsRef.current.active || canvas.width > 0 || canvas.height > 0) {
-                ensureCanvasBackingSize(canvas);
+                applyCanvasBackingLayout(canvas, rect.width, rect.height, dpr, 0);
             }
             draw();
         };
@@ -245,15 +300,24 @@ export function CanvasLodLayer(props: CanvasLodLayerProps) {
             observer.disconnect();
             window.removeEventListener("resize", resize);
         };
-    }, [draw, ensureCanvasBackingSize, resolveContainer]);
+    }, [applyCanvasBackingLayout, draw, resolveContainer]);
 
     useLayoutEffect(() => {
         viewportRef.current = props.viewport;
-    }, [props.viewport]);
+        if (!props.active) return;
+        const container = resolveContainer();
+        if (container?.dataset.canvasViewportInteracting === "true") return;
+        const raster = rasterStateRef.current;
+        if (raster.hasPreview || raster.overscan > 0 || raster.dpr !== sizeRef.current.dpr || !sameCanvasViewport(props.viewport, raster.viewport)) {
+            draw();
+        }
+    }, [draw, props.active, props.viewport, resolveContainer]);
 
     useLayoutEffect(() => {
         const canvas = canvasRef.current;
         if (!props.active) {
+            rasterStateRef.current.valid = false;
+            if (canvas) resetCanvasPreviewTransform(canvas);
             if (canvas && canvas.width && canvas.height) {
                 canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
                 if (releaseTimerRef.current === null) {
@@ -280,17 +344,34 @@ export function CanvasLodLayer(props: CanvasLodLayerProps) {
                     sizeRef.current = { width: rect.width, height: rect.height, dpr: lodPixelRatio(), left: rect.left, top: rect.top };
                 }
             }
-            ensureCanvasBackingSize(canvas);
         }
         draw();
-    }, [draw, ensureCanvasBackingSize, orderedNodes, props.active, props.pinnedNodeIds, props.selectedNodeIds, props.theme, resolveContainer]);
+    }, [draw, orderedNodes, props.active, props.pinnedNodeIds, props.selectedNodeIds, props.theme, resetCanvasPreviewTransform, resolveContainer]);
 
     useLayoutEffect(() => {
         const container = resolveContainer();
         if (!container) return;
         const stopViewport = subscribeCanvasGraphicsViewportPreview(container, (next) => {
             viewportRef.current = next;
-            if (propsRef.current.active) draw();
+            if (!propsRef.current.active) return;
+            const canvas = canvasRef.current;
+            const raster = rasterStateRef.current;
+            const { width, height, dpr } = sizeRef.current;
+            const isInteracting = container.dataset.canvasViewportInteracting === "true";
+            if (isInteracting && canvas && raster.valid && width > 0 && height > 0) {
+                const preview = canPreviewLodRaster(next, raster.viewport, width, height, raster.overscan);
+                if (preview) {
+                    canvas.style.transformOrigin = "0 0";
+                    canvas.style.transform = `translate3d(${preview.tx}px, ${preview.ty}px, 0) scale(${preview.ratio})`;
+                    canvas.style.willChange = "transform";
+                    raster.hasPreview = true;
+                    return;
+                }
+            }
+            if (!isInteracting && raster.valid && !raster.hasPreview && raster.overscan === 0 && raster.dpr === dpr && sameCanvasViewport(next, raster.viewport)) {
+                return;
+            }
+            draw();
         });
         const stopDrag = subscribeCanvasNodeDragPreview(container, (preview) => {
             dragRef.current = preview ? { x: preview.x, y: preview.y, nodeIds: preview.nodeIds } : null;
@@ -415,8 +496,8 @@ export function CanvasLodLayer(props: CanvasLodLayerProps) {
             ref={canvasRef}
             aria-hidden
             data-canvas-lod-layer={props.active ? "active" : "idle"}
-            className="pointer-events-none absolute inset-0"
-            style={{ width: "100%", height: "100%", visibility: props.active ? "visible" : "hidden" }}
+            className="pointer-events-none absolute left-0 top-0 h-full w-full"
+            style={{ visibility: props.active ? "visible" : "hidden" }}
         />
     );
 }

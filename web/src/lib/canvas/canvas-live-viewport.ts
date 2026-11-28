@@ -25,8 +25,22 @@ export function canvasNodeDragGeometry(node: CanvasNodeData, preview: CanvasNode
     return { ...node, position: { x: node.position.x + preview.x, y: node.position.y + preview.y } };
 }
 
+type BaseTransformCache = { raw: string; x: number; y: number };
+
+const SIMPLE_TRANSLATE_RE = /^translate(?:3d)?\(\s*(-?\d+(?:\.\d+)?)px\s*,\s*(-?\d+(?:\.\d+)?)px(?:\s*,\s*0(?:px)?)?\s*\)$/;
+
+function parseSimpleTranslate(transform: string): BaseTransformCache | null {
+    const match = SIMPLE_TRANSLATE_RE.exec(transform.trim());
+    if (!match) return null;
+    const x = Number(match[1]);
+    const y = Number(match[2]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    return { raw: transform, x, y };
+}
+
 type NodeDragPreviewDomState = {
     elementsById: Map<string, HTMLElement>;
+    baseTransformsById: Map<string, BaseTransformCache>;
     previousIds: Set<string>;
     compactTransform?: { element: HTMLElement; transform: string; origin: string };
     selectionBounds: HTMLElement | null;
@@ -117,6 +131,15 @@ function applyScopedCanvasScale(root: Element, scale: number, updateLayoutScale 
     root.querySelectorAll(LIVE_SCALE_SELECTOR).forEach((el) => applyScopedElementScale(el, scaleStr, inverseStr, updateLayoutScale));
 }
 
+function hasRelevantLiveScaleTarget(node: Node): boolean {
+    if (!(node instanceof Element)) return false;
+    if (typeof node.matches === "function" && (node.matches(LIVE_SCALE_SELECTOR) || node.matches("[data-node-lod-pinned]"))) {
+        return true;
+    }
+    return typeof node.querySelector === "function"
+        && Boolean(node.querySelector(`${LIVE_SCALE_SELECTOR}, [data-node-lod-pinned]`));
+}
+
 function syncScopedCanvasScale(container: HTMLDivElement, scale: number) {
     const updateLayoutScale = container.dataset.canvasViewportZooming !== "true";
     if (typeof MutationObserver === "undefined" || !(container instanceof Node)) {
@@ -130,16 +153,33 @@ function syncScopedCanvasScale(container: HTMLDivElement, scale: number) {
         // Controls can mount while the camera is stationary (e.g. an image error
         // or crop toolbar). Initialize them before paint, without restyling media.
         new MutationObserver((records) => {
-            state!.dirty = true;
             const current = Number(container.style.getPropertyValue("--canvas-live-scale")) || 1;
             const allowLayoutUpdate = container.dataset.canvasViewportZooming !== "true";
-            if (!allowLayoutUpdate) state!.lastLayoutScale = NaN;
+            let becameDirty = false;
             for (const record of records) {
-                if (record.type === "attributes") applyScopedCanvasScale(record.target as Element, current, allowLayoutUpdate);
+                if (record.type === "attributes") {
+                    becameDirty = true;
+                    applyScopedCanvasScale(record.target as Element, current, allowLayoutUpdate);
+                    continue;
+                }
                 for (const node of record.addedNodes) {
-                    if (node instanceof Element) applyScopedCanvasScale(node, current, allowLayoutUpdate);
+                    if (hasRelevantLiveScaleTarget(node)) {
+                        becameDirty = true;
+                        applyScopedCanvasScale(node as Element, current, allowLayoutUpdate);
+                    }
+                }
+                if (!becameDirty && record.removedNodes) {
+                    for (const node of record.removedNodes) {
+                        if (hasRelevantLiveScaleTarget(node)) {
+                            becameDirty = true;
+                            break;
+                        }
+                    }
                 }
             }
+            if (!becameDirty) return;
+            state!.dirty = true;
+            if (!allowLayoutUpdate) state!.lastLayoutScale = NaN;
         }).observe(container, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-canvas-live-scale", "data-canvas-selection-preview", "data-node-lod-pinned"] });
     }
     if (!state.dirty && state.lastScale === scale && (!updateLayoutScale || state.lastLayoutScale === scale)) return;
@@ -220,6 +260,7 @@ export function applyCanvasNodeDragPreview(container: HTMLDivElement | null, pre
     if (!state) {
         state = {
             elementsById: new Map(),
+            baseTransformsById: new Map(),
             previousIds: new Set(),
             selectionBounds: null,
             selectionBoundsQueried: false,
@@ -244,10 +285,13 @@ export function applyCanvasNodeDragPreview(container: HTMLDivElement | null, pre
             if (preview.nodeIds.has(nodeId)) continue;
             const el = state.elementsById.get(nodeId);
             if (el) {
+                const base = state.baseTransformsById.get(nodeId);
+                if (base) el.style.transform = base.raw;
                 el.style.removeProperty("translate");
                 el.style.removeProperty("will-change");
                 delete el.dataset.canvasNodeDragged;
             }
+            state.baseTransformsById.delete(nodeId);
             state.previousIds.delete(nodeId);
         }
 
@@ -277,19 +321,27 @@ export function applyCanvasNodeDragPreview(container: HTMLDivElement | null, pre
             if (!element || !element.isConnected) continue;
             if (!state.previousIds.has(nodeId)) {
                 element.dataset.canvasNodeDragged = "true";
-                element.style.willChange = "transform";
+                const base = parseSimpleTranslate(element.style.transform || "");
+                if (base) state.baseTransformsById.set(nodeId, base);
+                element.style.willChange = base || preview.compact?.nodeId === nodeId ? "transform" : "translate";
                 state.previousIds.add(nodeId);
             }
             if (preview.compact?.nodeId === nodeId) {
                 if (!state.compactTransform) {
-                    state.compactTransform = { element, transform: element.style.transform, origin: element.style.transformOrigin };
+                    const base = state.baseTransformsById.get(nodeId);
+                    state.compactTransform = { element, transform: base ? base.raw : element.style.transform, origin: element.style.transformOrigin };
                     element.style.transformOrigin = "left top";
                     element.dataset.canvasCompactDrag = "true";
                     element.style.removeProperty("translate");
                 }
-                element.style.transform = `translate3d(${preview.compact.x}px, ${preview.compact.y}px, 0) scale(${preview.compact.scale})`;
+                element.style.transform = `translate(${preview.compact.x}px, ${preview.compact.y}px) scale(${preview.compact.scale})`;
             } else {
-                element.style.setProperty("translate", translateValue);
+                const base = state.baseTransformsById.get(nodeId);
+                if (base) {
+                    element.style.transform = `translate3d(${base.x + preview.x}px, ${base.y + preview.y}px, 0)`;
+                } else {
+                    element.style.setProperty("translate", translateValue);
+                }
             }
         }
 
@@ -299,9 +351,12 @@ export function applyCanvasNodeDragPreview(container: HTMLDivElement | null, pre
         if (preview.nodeIds.size > 1 && !state.selectionBoundsQueried) {
             state.selectionBounds = container.querySelector<HTMLElement>("[data-canvas-selection-bounds]");
             state.selectionBoundsQueried = true;
+            if (state.selectionBounds?.isConnected) {
+                state.selectionBounds.style.willChange = "transform";
+            }
         }
         if (state.selectionBounds?.isConnected) {
-            state.selectionBounds.style.setProperty("translate", translateValue);
+            state.selectionBounds.style.transform = `translate3d(${preview.x}px, ${preview.y}px, 0)`;
             if (preview.compact && !state.selectionBoundsHidden) {
                 state.selectionBounds.style.setProperty("visibility", "hidden");
                 state.selectionBoundsHidden = true;
@@ -314,13 +369,20 @@ export function applyCanvasNodeDragPreview(container: HTMLDivElement | null, pre
         for (const nodeId of state.previousIds) {
             const el = state.elementsById.get(nodeId);
             if (el) {
+                const base = state.baseTransformsById.get(nodeId);
+                if (base) el.style.transform = base.raw;
                 el.style.removeProperty("translate");
                 el.style.removeProperty("will-change");
                 delete el.dataset.canvasNodeDragged;
             }
         }
         state.previousIds.clear();
-        state.selectionBounds?.style.removeProperty("translate");
+        state.baseTransformsById.clear();
+        if (state.selectionBounds) {
+            state.selectionBounds.style.removeProperty("transform");
+            state.selectionBounds.style.removeProperty("translate");
+            state.selectionBounds.style.removeProperty("will-change");
+        }
         if (state.selectionBoundsHidden) {
             state.selectionBounds?.style.removeProperty("visibility");
             state.selectionBoundsHidden = false;

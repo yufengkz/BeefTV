@@ -49,11 +49,15 @@
         filter: none !important;
     }
 
-    /* 浮层工具栏（在 viewport 同级壳层内）与节点内徽章/文件夹均用了毛玻璃。
-       平移、缩放、拖动节点及多节点性能模式下关掉逐帧采样模糊，避免 macOS WKWebView/CoreAnimation 每帧回读整屏重模糊。 */
-    :is(.canvas-editor-shell, [data-canvas-viewport]):is([data-canvas-viewport-interacting="true"], [data-canvas-node-dragging="true"]) :where(.canvas-topbar-cluster, .canvas-floating-dock, .canvas-asset-tray-panel, .canvas-project-sidebar, .canvas-focus-mode-bar, .canvas-config-composer, [data-canvas-minimap], .canvas-node-toolbar, .canvas-node-toolbar > div, [data-canvas-node-panel], [data-canvas-node-panel] .canvas-floating-panel, .aceternity-floating-panel),
-    :is([data-canvas-viewport-interacting="true"], [data-canvas-node-dragging="true"]) [data-canvas-world-layer] :where(*, *::before, *::after),
-    [data-canvas-world-layer] [data-reduce-media-effects="true"] :where(*, *::before, *::after) {
+    :is([data-canvas-viewport-interacting="true"], [data-canvas-node-dragging="true"]) .canvas-node-shell {
+        transition: none !important;
+    }
+
+    /* 浮层工具栏（在 viewport 同级壳层内）与节点内毛玻璃元素在交互期关掉逐帧采样模糊，
+       避免 macOS WKWebView/CoreAnimation 每帧回读整屏重模糊；只匹配实际含模糊的节点，避免 * 触发全树样式重算。 */
+    :is(.canvas-editor-shell, [data-canvas-viewport]):is([data-canvas-viewport-interacting="true"], [data-canvas-node-dragging="true"]) :where(.canvas-topbar-cluster, .canvas-floating-dock, .canvas-asset-tray-panel, .canvas-project-sidebar, .canvas-focus-mode-bar, .canvas-config-composer, .canvas-composer-popover-surface, .canvas-video-inline-trim, [data-canvas-minimap], .canvas-node-toolbar, .canvas-node-toolbar > div, [data-canvas-node-panel], [data-canvas-node-panel] .canvas-floating-panel, .aceternity-floating-panel, .aceternity-dock-tooltip),
+    :is([data-canvas-viewport-interacting="true"], [data-canvas-node-dragging="true"]) [data-canvas-world-layer] :where([class*="backdrop-blur"], .canvas-folder-preview, .canvas-folder-front, .canvas-node-composer, .canvas-video-inline-trim),
+    [data-canvas-world-layer] [data-reduce-media-effects="true"] :where([class*="backdrop-blur"], .canvas-folder-preview, .canvas-folder-front, .canvas-node-composer, .canvas-video-inline-trim) {
         -webkit-backdrop-filter: none !important;
         backdrop-filter: none !important;
     }

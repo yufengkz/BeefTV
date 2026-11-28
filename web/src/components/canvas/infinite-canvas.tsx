@@ -74,7 +74,13 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
     const spacePressedRef = useRef(false);
     const wheelGestureRef = useRef<{ intent: "pan" | "zoom"; at: number; modifiers: number } | null>(null);
     const [isSpacePressed, setIsSpacePressed] = useState(false);
-    const [isPanning, setIsPanning] = useState(false);
+    const panCursorRef = useRef<HTMLDivElement>(null);
+    const setPanCursorActive = useCallback((active: boolean) => {
+        const el = panCursorRef.current;
+        if (!el) return;
+        const next = active ? "auto" : "none";
+        if (el.style.pointerEvents !== next) el.style.pointerEvents = next;
+    }, []);
 
     useLayoutEffect(() => {
         if (interactive) return;
@@ -93,9 +99,9 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
         syncTimerRef.current = null;
         nextViewportRef.current = null;
         setCanvasViewportInteractionFlags(container, false);
-        setIsPanning(false);
+        setPanCursorActive(false);
         setIsSpacePressed(false);
-    }, [interactive, containerRef]);
+    }, [interactive, containerRef, setPanCursorActive]);
 
     useLayoutEffect(() => {
         if (!interactingRef.current) {
@@ -130,7 +136,7 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
         const pending = nextViewportRef.current;
         nextViewportRef.current = null;
         if (!pending) return;
-        const notify = forceNotify || now - lastPreviewNotifyRef.current >= 32;
+        const notify = forceNotify || now - lastPreviewNotifyRef.current >= 64;
         // Paint the latest camera once, then refresh culling. High-frequency
         // pointer input must not schedule page work before its frame is drawn.
         applyCanvasLiveViewport(containerRef.current, pending, notify);
@@ -329,7 +335,7 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
                 initialY: current.y,
                 hasMoved: false,
             };
-            setIsPanning(true);
+            setPanCursorActive(true);
             return;
         }
 
@@ -348,7 +354,7 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
                 initialY: current.y,
                 hasMoved: false,
             };
-            setIsPanning(true);
+            setPanCursorActive(true);
         }
 
     };
@@ -404,7 +410,7 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
                 if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
                 setCanvasViewportInteractionFlags(containerRef.current, false);
                 syncViewport();
-                setIsPanning(false);
+                setPanCursorActive(false);
                 return;
             }
 
@@ -421,7 +427,7 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
             if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
             setCanvasViewportInteractionFlags(containerRef.current, false);
             syncViewport();
-            setIsPanning(false);
+            setPanCursorActive(false);
         };
 
         window.addEventListener("pointermove", handlePointerMove);
@@ -432,7 +438,7 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
             window.removeEventListener("pointerup", handlePointerEnd);
             window.removeEventListener("pointercancel", handlePointerEnd);
         };
-    }, [interactive, containerRef, onCanvasDeselect, scheduleViewportChange, syncViewport]);
+    }, [interactive, containerRef, onCanvasDeselect, scheduleViewportChange, setPanCursorActive, syncViewport]);
 
     useEffect(() => {
         const container = containerRef.current;
@@ -507,7 +513,7 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
             {/* Pointer capture keeps the gesture on the viewport. A small,
                 transparent hit surface changes the cursor without restyling
                 every descendant of the viewport or document body. */}
-            <div aria-hidden data-canvas-pan-cursor className="absolute inset-0 z-[var(--z-node-toolbar)] cursor-grabbing" style={{ pointerEvents: isPanning ? "auto" : "none" }} />
+            <div ref={panCursorRef} aria-hidden data-canvas-pan-cursor className="absolute inset-0 z-[var(--z-node-toolbar)] cursor-grabbing" style={{ pointerEvents: "none" }} />
         </div>
     );
 }
